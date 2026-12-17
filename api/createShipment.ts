@@ -11,6 +11,7 @@ import {
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded || res.headersSent || (res as any)._corsPreflightHandled) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 

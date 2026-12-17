@@ -3,6 +3,7 @@ import { handleCors } from './_security';
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded || res.headersSent || (res as any)._corsPreflightHandled) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 
@@ -25,7 +26,7 @@ export default async function handler(req: any, res: any) {
     return res.status(401).json({ error: 'Invalid merchant authentication token.', success: false });
   }
 
-  const { storeId, orderId, amount, reason } = req.body || {};
+  const { storeId, orderId, amount, reason, manualConfirm } = req.body || {};
   if (!storeId || !orderId) {
     return res.status(400).json({ error: 'storeId and orderId are required.', success: false });
   }
@@ -66,14 +67,33 @@ export default async function handler(req: any, res: any) {
     }
 
     const paymentId = orderData.paymentId;
+    const isPaylinkOrder = Boolean(
+      orderData.paylinkTransactionNo ||
+        orderData.paylinkUrl ||
+        orderData.paymentGateway === 'paylink' ||
+        String(orderData.paymentMethod || '').toLowerCase().includes('paylink') ||
+        (typeof paymentId === 'string' && paymentId.startsWith('sim_paylink_'))
+    );
     const isElectronicPayment = Boolean(paymentId);
 
     // Amount to refund in halalas (if not specified, full refund)
     const refundAmountHalalas = amount ? Math.round(Number(amount) * 100) : Math.round(orderData.grandTotal * 100);
     let refundResultId = `manual_refund_${Date.now()}`;
 
-    // If electronic payment ID exists, trigger gateway refund via Moyasar
-    if (isElectronicPayment) {
+    if (isPaylinkOrder) {
+      if (!manualConfirm) {
+        return res.status(400).json({
+          success: false,
+          code: 'PAYLINK_MANUAL_REFUND_REQUIRED',
+          gateway: 'paylink',
+          transactionNo: orderData.paylinkTransactionNo || paymentId || null,
+          error:
+            'الاسترداد الآلي غير متاح لطلبات Paylink عبر بوابة Moyasar. يرجى تنفيذ الاسترداد من لوحة تحكم Paylink ثم إعادة التأكيد يدوياً.',
+        });
+      }
+      refundResultId = `paylink_manual_refund_${Date.now()}`;
+    } else if (isElectronicPayment) {
+      // If Moyasar electronic payment ID exists, trigger gateway refund via Moyasar
       // Resolve merchant Moyasar secret key
       const privatePaymentRef = storeRef.collection('private').doc('payment');
       const privatePaymentSnap = await privatePaymentRef.get();
