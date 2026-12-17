@@ -21,8 +21,10 @@ import {
   Store
 } from 'lucide-react';
 import { createWhatsAppUrl, getOrderDeliveryPin } from '../../utils/whatsappInvoice';
+import { getPaymentMethodLabel, isOnlinePaymentMethod } from '../../utils/paymentEngine';
 import { InvoiceModal } from './InvoiceModal';
 import { ReturnRequestModal } from './ReturnRequestModal';
+import { MoyasarPaymentModal } from './MoyasarPaymentModal';
 
 interface OrderTrackerModalProps {
   isOpen: boolean;
@@ -76,6 +78,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   const [isSearching, setIsSearching] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showReturnModal, setShowReturnModal] = useState(false);
+  const [showPayNowModal, setShowPayNowModal] = useState(false);
 
   useEffect(() => {
     // Only auto-search if the customer just completed an order and clicked "Track This Order"
@@ -143,12 +146,6 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   }, [searchedOrder]);
 
   const currentStepIdx = searchedOrder ? getStepIndex(searchedOrder.status) : 0;
-
-  const handleInquireWhatsApp = (order: Order) => {
-    const text = `مرحباً متجر ${settings.storeName}، أود الاستفسار عن حالة طلبي رقم #${order.id}.`;
-    const url = createWhatsAppUrl(settings.whatsappNumber, text);
-    window.open(url, '_blank');
-  };
 
   if (!isOpen) return null;
 
@@ -245,24 +242,32 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-stone-500">الحالة الحالية:</span>
                   <span
-                    className={`px-3 py-1 rounded-full text-xs font-bold ${
-                      searchedOrder.status === 'Delivered'
+                    className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                      searchedOrder.status === 'Delivered' || searchedOrder.status === 'Paid'
                         ? 'bg-emerald-100 text-emerald-800'
+                        : searchedOrder.status === 'Pending Payment'
+                        ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                        : searchedOrder.status === 'Payment Failed' || searchedOrder.status === 'Cancelled'
+                        ? 'bg-red-100 text-red-800'
                         : searchedOrder.status === 'Return Requested'
                         ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
-                        : searchedOrder.status === 'Returned' || searchedOrder.status === 'Refunded'
+                        : searchedOrder.status === 'Returned' || searchedOrder.status === 'Refunded' || searchedOrder.status === 'Partially Refunded'
                         ? 'bg-purple-100 text-purple-800 ring-1 ring-purple-300'
                         : searchedOrder.status === 'Out for Delivery'
                         ? 'bg-blue-100 text-blue-800'
                         : searchedOrder.status === 'In Progress'
                         ? 'bg-amber-100 text-amber-800'
-                        : searchedOrder.status === 'Cancelled'
-                        ? 'bg-red-100 text-red-800'
                         : 'bg-stone-200 text-stone-800'
                     }`}
                   >
                     {searchedOrder.status === 'Delivered'
                       ? 'تم التوصيل بنجاح'
+                      : searchedOrder.status === 'Paid'
+                      ? 'مدفوع ومؤكد'
+                      : searchedOrder.status === 'Pending Payment'
+                      ? 'بانتظار إتمام الدفع'
+                      : searchedOrder.status === 'Payment Failed'
+                      ? 'فشل الدفع الإلكتروني'
                       : searchedOrder.status === 'Return Requested'
                       ? 'طلب استرجاع قيد المراجعة'
                       : searchedOrder.status === 'Returned'
@@ -281,6 +286,31 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Pending / Failed Payment Direct Retry Action */}
+              {(searchedOrder.status === 'Pending Payment' || searchedOrder.status === 'Payment Failed') &&
+                isOnlinePaymentMethod(searchedOrder.paymentMethod) && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 text-right">
+                    <h4 className="text-xs font-extrabold text-amber-950">
+                      {searchedOrder.status === 'Payment Failed'
+                        ? 'تعذر إتمام الدفع السابق — يمكنك المحاولة مجدداً'
+                        : 'هذا الطلب بانتظار إتمام الدفع الإلكتروني'}
+                    </h4>
+                    <p className="text-[11px] text-amber-800">
+                      أكمل السداد الآن لتأكيد الطلب وبدء التجهيز فوراً.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPayNowModal(true)}
+                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>إتمام الدفع الآن</span>
+                  </button>
+                </div>
+              )}
 
               {/* Return Status Alerts if Applicable */}
               {searchedOrder.status === 'Return Requested' && (
@@ -423,9 +453,9 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                     <CreditCard className="w-3.5 h-3.5 text-stone-500" />
                     طريقة الدفع والمبلغ:
                   </span>
-                  <p className="text-stone-700">{searchedOrder.paymentMethod}</p>
-                  <p className="text-stone-900 font-bold text-sm">
-                    {searchedOrder.grandTotal.toLocaleString('ar-SA')} {settings.currency}
+                  <p className="text-stone-700">{getPaymentMethodLabel(searchedOrder.paymentMethod)}</p>
+                  <p className="text-stone-900 font-bold font-mono tabular-nums text-sm">
+                    {searchedOrder.grandTotal.toLocaleString('en-US')} {settings.currency}
                   </p>
                 </div>
               </div>
@@ -533,13 +563,18 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
 
               {/* Inquire on WhatsApp */}
               {settings.whatsappNumber && (
-                <button
-                  onClick={() => handleInquireWhatsApp(searchedOrder)}
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                <a
+                  href={createWhatsAppUrl(
+                    settings.whatsappNumber,
+                    `مرحباً متجر ${settings.storeName}، أود الاستفسار عن حالة طلبي رقم #${searchedOrder.id}.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
                 >
                   <MessageCircle className="w-4 h-4" />
                   <span>مراسلة المتجر عبر واتساب بخصوص هذا الطلب</span>
-                </button>
+                </a>
               )}
             </div>
           ) : hasSearched ? (
@@ -579,6 +614,21 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
           onSuccess={() => {
             setShowReturnModal(false);
             handleSearch(searchedOrder.id);
+          }}
+        />
+      )}
+
+      {/* Pay Pending Order Modal */}
+      {searchedOrder && showPayNowModal && (
+        <MoyasarPaymentModal
+          isOpen={showPayNowModal}
+          onClose={() => setShowPayNowModal(false)}
+          order={searchedOrder}
+          settings={settings}
+          storeSlug={searchedOrder.storeSlug || settings.storeSlug}
+          onPaymentSuccess={(paidOrder) => {
+            setSearchedOrder(paidOrder);
+            setShowPayNowModal(false);
           }}
         />
       )}

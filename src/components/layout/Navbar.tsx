@@ -397,9 +397,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   {settings.storeName}
                 </h1>
-                {settings.tagline && (
+                {(settings.tagline || settings.storeSubtitle) && (
                   <p className="text-[11px] sm:text-xs text-slate-500 truncate max-w-[140px] sm:max-w-xs font-medium">
-                    {settings.tagline}
+                    {settings.tagline || settings.storeSubtitle}
                   </p>
                 )}
               </div>

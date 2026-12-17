@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Order, OrderStatus, StoreSettings, OrderItem } from '../../../types/store';
 import type { PrintDocumentFormat } from '../../storefront/InvoiceModal';
+import { getPaymentMethodLabel, isBankTransferMethod } from '../../../utils/paymentEngine';
 
 interface OrdersTabProps {
   orders: Order[];
@@ -40,25 +41,6 @@ interface OrdersTabProps {
   onOpenWhatsAppConnect?: () => void;
   isWhatsAppConnected?: boolean;
 }
-
-const getStatusSelectClasses = (status: OrderStatus): string => {
-  if (status === 'Delivered' || status === 'Paid') {
-    return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-  }
-  if (status === 'Return Requested' || status === 'In Progress') {
-    return 'bg-amber-50 text-amber-800 border-amber-200';
-  }
-  if (status === 'Returned' || status === 'Refunded') {
-    return 'bg-purple-50 text-purple-800 border-purple-200';
-  }
-  if (status === 'Out for Delivery') {
-    return 'bg-blue-50 text-blue-800 border-blue-200';
-  }
-  if (status === 'Cancelled') {
-    return 'bg-rose-50 text-rose-800 border-rose-200';
-  }
-  return 'bg-slate-100 text-slate-800 border-slate-200';
-};
 
 export const OrdersTab: React.FC<OrdersTabProps> = ({
   orders,
@@ -91,14 +73,23 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   }, [previewReceiptOrder]);
 
   const isBankTransferOrder = (ord: Order) =>
-    Boolean(
-      ord.bankTransferReceiptUrl ||
-        (ord.paymentMethod || '').toLowerCase().includes('bank') ||
-        (ord.paymentMethod || '').includes('تحويل')
-    );
+    Boolean(ord.bankTransferReceiptUrl || isBankTransferMethod(ord.paymentMethod));
 
   const isOrderPaid = (ord: Order) =>
     ord.status === 'Paid' || ord.paymentStatus === 'paid' || Boolean(ord.paidAt);
+
+  const getStatusSelectClass = (status: OrderStatus): string => {
+    if (status === 'Delivered' || status === 'Paid') return 'bg-emerald-50 text-emerald-800 border-emerald-300';
+    if (status === 'Pending Payment' || status === 'Return Requested' || status === 'In Progress') {
+      return 'bg-amber-50 text-amber-800 border-amber-300';
+    }
+    if (status === 'Returned' || status === 'Refunded' || status === 'Partially Refunded') {
+      return 'bg-purple-50 text-purple-800 border-purple-300';
+    }
+    if (status === 'Out for Delivery') return 'bg-blue-50 text-blue-800 border-blue-300';
+    if (status === 'Cancelled' || status === 'Payment Failed') return 'bg-rose-50 text-rose-800 border-rose-300';
+    return 'bg-stone-100 text-stone-800 border-stone-300';
+  };
 
   // Deduplicate orders by ID defensively
   const dedupedOrders = useMemo(() => {
@@ -160,7 +151,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         const id = item.productId || item.name;
         if (!map[id]) map[id] = { name: item.name, qty: 0, revenue: 0 };
         map[id].qty += item.quantity;
-        map[id].revenue += item.price * item.quantity;
+        map[id].revenue += Number(item.price || 0) * item.quantity;
       });
     });
     return Object.values(map).sort((a, b) => b.qty - a.qty).slice(0, 5);
@@ -170,7 +161,9 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     return dedupedOrders.filter((ord) => {
       if (orderStatusFilter !== 'ALL') {
         if (orderStatusFilter === 'Returned') {
-          if (ord.status !== 'Returned' && ord.status !== 'Refunded') return false;
+          if (ord.status !== 'Returned' && ord.status !== 'Refunded' && ord.status !== 'Partially Refunded') {
+            return false;
+          }
         } else if (ord.status !== orderStatusFilter) {
           return false;
         }
@@ -327,21 +320,15 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             {(
               [
                 { id: 'ALL', label: `الكل (${dedupedOrders.length})` },
+                { id: 'Pending Payment', label: `بانتظار الدفع (${dedupedOrders.filter((o) => o.status === 'Pending Payment').length})` },
+                { id: 'Paid', label: `مدفوع (${dedupedOrders.filter((o) => o.status === 'Paid').length})` },
                 { id: 'Received', label: 'تم الاستلام' },
                 { id: 'In Progress', label: 'قيد التجهيز' },
                 { id: 'Out for Delivery', label: 'جاري التوصيل' },
-                {
-                  id: 'Delivered',
-                  label: `مكتمل (${dedupedOrders.filter((o) => o.status === 'Delivered').length})`,
-                },
-                {
-                  id: 'Return Requested',
-                  label: `طلبات استرجاع (${dedupedOrders.filter((o) => o.status === 'Return Requested').length})`,
-                },
-                {
-                  id: 'Returned',
-                  label: `مرتجع (${dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded').length})`,
-                },
+                { id: 'Delivered', label: `مكتمل (${dedupedOrders.filter((o) => o.status === 'Delivered').length})` },
+                { id: 'Return Requested', label: `طلبات استرجاع (${dedupedOrders.filter((o) => o.status === 'Return Requested').length})` },
+                { id: 'Returned', label: `مرتجع / مسترد (${dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded' || o.status === 'Partially Refunded').length})` },
+                { id: 'Payment Failed', label: 'فشل الدفع' },
                 { id: 'Cancelled', label: 'ملغي' },
               ] as const
             ).map((st) => (
@@ -415,18 +402,19 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     value={ord.status}
                     onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
                     aria-label={`تغيير حالة الطلب ${ord.id}`}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border focus:outline-none cursor-pointer ${getStatusSelectClasses(
-                      ord.status
-                    )}`}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
                   >
+                    <option value="Pending Payment">بانتظار الدفع</option>
                     <option value="Received">تم الاستلام</option>
-                    <option value="Paid">تم الدفع</option>
+                    <option value="Paid">مدفوع</option>
                     <option value="In Progress">قيد التجهيز</option>
                     <option value="Out for Delivery">جاري التوصيل</option>
                     <option value="Delivered">تم التوصيل</option>
                     <option value="Return Requested">طلب استرجاع</option>
                     <option value="Returned">تم الإرجاع</option>
-                    <option value="Refunded">مسترد</option>
+                    <option value="Partially Refunded">استرداد جزئي</option>
+                    <option value="Refunded">مسترد بالكامل</option>
+                    <option value="Payment Failed">فشل الدفع</option>
                     <option value="Cancelled">ملغي</option>
                   </select>
                 </div>
@@ -624,13 +612,18 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       <div>
                         {ord.grandTotal.toLocaleString('en-US')} {settings.currency}
                       </div>
-                      <div className="text-[10px] font-sans font-medium text-slate-400 mt-0.5">
-                        {ord.paymentMethod}
+                      <div className="text-[10px] font-sans font-semibold text-slate-500 mt-0.5">
+                        {getPaymentMethodLabel(ord.paymentMethod)}
                       </div>
+                      {ord.refundedAmount && ord.refundedAmount > 0 ? (
+                        <div className="text-[10px] font-sans font-bold text-purple-700 mt-0.5">
+                          مسترد: {ord.refundedAmount.toLocaleString('en-US')} {settings.currency}
+                        </div>
+                      ) : null}
                       {isBankTransferOrder(ord) && (
                         <div className="mt-1.5 space-y-1.5 font-sans">
                           <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
                               isOrderPaid(ord)
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : 'bg-amber-50 text-amber-800 border border-amber-200'
@@ -644,7 +637,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                             ) : (
                               <>
                                 <Clock className="w-3 h-3" />
-                                <span>بانتظار المراجعة</span>
+                                <span>بانتظار مراجعة الإيصال</span>
                               </>
                             )}
                           </span>
@@ -656,7 +649,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                                 className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
                               >
                                 <Eye className="w-3 h-3" />
-                                <span>الإيصال</span>
+                                <span>عرض الإيصال</span>
                               </button>
                             )}
                             {!isOrderPaid(ord) && (
@@ -677,18 +670,19 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                         value={ord.status}
                         onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
                         aria-label={`حالة الطلب ${ord.id}`}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClasses(
-                          ord.status
-                        )}`}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
                       >
+                        <option value="Pending Payment">بانتظار الدفع</option>
                         <option value="Received">تم الاستلام</option>
-                        <option value="Paid">تم الدفع</option>
+                        <option value="Paid">مدفوع</option>
                         <option value="In Progress">قيد التجهيز</option>
                         <option value="Out for Delivery">جاري التوصيل</option>
                         <option value="Delivered">تم التوصيل</option>
                         <option value="Return Requested">طلب استرجاع</option>
                         <option value="Returned">تم الإرجاع</option>
-                        <option value="Refunded">مسترد</option>
+                        <option value="Partially Refunded">استرداد جزئي</option>
+                        <option value="Refunded">مسترد بالكامل</option>
+                        <option value="Payment Failed">فشل الدفع</option>
                         <option value="Cancelled">ملغي</option>
                       </select>
                     </td>

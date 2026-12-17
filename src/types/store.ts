@@ -91,12 +91,14 @@ export interface StoreSettings {
   driverFee?: number;
   storeLocationUrl?: string;
   enableOnlinePayments?: boolean;
+  onlinePaymentMode?: 'integrated' | 'external_link';
   customPaymentLink?: string;
   paymentLinkProvider?: 'paylink' | 'moyasar' | 'newleap' | 'tap' | 'custom' | string;
   paylinkApiId?: string;
   paylinkSecretKey?: string;
   paylinkTestMode?: boolean;
   moyasarPublishableKey?: string;
+  /** @deprecated Keep secret keys strictly server-side via environment variables. */
   moyasarSecretKey?: string;
   moyasarTestMode?: boolean;
   notificationWebhookUrl?: string;
@@ -197,6 +199,7 @@ export interface Product {
 }
 
 export type OrderStatus =
+  | 'Pending Payment'
   | 'Received'
   | 'In Progress'
   | 'Out for Delivery'
@@ -270,11 +273,24 @@ export interface Order {
   paylinkTransactionNo?: string;
   paylinkUrl?: string;
   paidAt?: string;
-  paymentStatus?: 'pending_payment' | 'pending_receipt_review' | 'paid' | 'failed' | 'refunded';
+  paymentProvider?: 'moyasar' | 'payment_link' | 'bank_transfer' | 'cod' | string;
+  paymentBrand?: string;
+  paymentLast4?: string;
+  paymentStatus?:
+    | 'pending_payment'
+    | 'pending_receipt_review'
+    | 'cash_on_delivery'
+    | 'paid'
+    | 'failed'
+    | 'partially_refunded'
+    | 'refunded';
   bankTransferReceiptUrl?: string;
   bankTransferReceiptFileName?: string;
   bankTransferSenderName?: string;
   bankTransferVerifiedAt?: string;
+  stockReleased?: boolean;
+  stockReleasedAt?: string;
+  stockReleaseReason?: string;
   // Return & Refund Fields
   returnEligibleUntil?: string;
   returnRequestedAt?: string;
@@ -286,6 +302,12 @@ export interface Order {
   refundedAmount?: number;
   refundReason?: string;
   refundedAt?: string;
+  refundHistory?: Array<{
+    id: string;
+    amount: number;
+    reason?: string;
+    createdAt: string;
+  }>;
 }
 
 export interface StorePolicy {
