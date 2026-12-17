@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Product, StoreSettings, getProductUnitLabel } from '../../types/store';
-import { Plus, Check, Flame, Package, Eye, Star } from 'lucide-react';
+import { Plus, Check, Flame, Package, Eye, Star, Lock } from 'lucide-react';
 import { getOptimizedImageUrl } from '../../utils/imageOptimizer';
 
 interface ProductCardProps {
@@ -9,6 +9,7 @@ interface ProductCardProps {
   onSelectProduct: (p: Product) => void;
   onQuickAdd: (p: Product, e: React.MouseEvent) => void;
   isAddedJustNow?: boolean;
+  isStoreClosed?: boolean;
 }
 
 const ProductCardComponent: React.FC<ProductCardProps> = ({
@@ -17,6 +18,7 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
   onSelectProduct,
   onQuickAdd,
   isAddedJustNow,
+  isStoreClosed = false,
 }) => {
   const [imgError, setImgError] = useState(false);
 
@@ -58,7 +60,10 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
     (product.minQuantity !== undefined && product.minQuantity < 1)
   );
   const hasVariants = (product.variants || []).filter((v) => v && v !== 'الخيار الافتراضي').length > 1;
-  const quickAddTooltip = isOutOfStock
+  const isQuickAddDisabled = isOutOfStock || isStoreClosed;
+  const quickAddTooltip = isStoreClosed
+    ? 'مغلق — المتجر لا يستقبل طلبات حالياً'
+    : isOutOfStock
     ? 'غير متوفر'
     : hasVariants || isFractional
     ? 'اختيار الخيارات أو الكمية'
@@ -197,20 +202,33 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
           {/* Quick Add Button */}
           <button
             type="button"
-            onClick={(e) => onQuickAdd(product, e)}
-            disabled={isOutOfStock}
-            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-              isAddedJustNow
-                ? 'bg-emerald-600 text-white'
-                : !isOutOfStock
-                ? 'text-white hover:opacity-90 active:scale-90 shadow-xs'
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isQuickAddDisabled) return;
+              onQuickAdd(product, e);
+            }}
+            disabled={isQuickAddDisabled}
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-all shrink-0 ${
+              isAddedJustNow && !isStoreClosed
+                ? 'bg-emerald-600 text-white cursor-pointer'
+                : !isQuickAddDisabled
+                ? 'text-white hover:opacity-90 active:scale-90 shadow-xs cursor-pointer'
                 : 'bg-slate-200 text-slate-400 cursor-not-allowed'
             }`}
-            style={{ backgroundColor: isAddedJustNow ? '#059669' : !isOutOfStock ? brand.accentColor : '#E2E8F0' }}
+            style={{
+              backgroundColor:
+                isAddedJustNow && !isStoreClosed
+                  ? '#059669'
+                  : !isQuickAddDisabled
+                  ? brand.accentColor
+                  : '#E2E8F0',
+            }}
             title={quickAddTooltip}
             aria-label={quickAddTooltip}
           >
-            {isAddedJustNow ? (
+            {isStoreClosed ? (
+              <Lock className="w-4 h-4 text-slate-500" />
+            ) : isAddedJustNow ? (
               <Check className="w-4 h-4 animate-in zoom-in" />
             ) : (
               <Plus className="w-4.5 h-4.5 text-white" />

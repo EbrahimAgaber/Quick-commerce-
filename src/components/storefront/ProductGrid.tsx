@@ -12,6 +12,7 @@ interface ProductGridProps {
   onResetFilters: () => void;
   isFiltered: boolean;
   isLoading?: boolean;
+  isStoreClosed?: boolean;
 }
 
 const PAGE_SIZE = 40;
@@ -25,6 +26,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
   onResetFilters,
   isFiltered,
   isLoading = false,
+  isStoreClosed = false,
 }) => {
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'discount' | 'price-asc' | 'price-desc'>('default');
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
@@ -177,6 +179,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
                 onSelectProduct={onSelectProduct}
                 onQuickAdd={onQuickAdd}
                 isAddedJustNow={justAddedId === product.id}
+                isStoreClosed={isStoreClosed}
               />
             ))}
           </div>

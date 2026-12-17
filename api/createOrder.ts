@@ -182,6 +182,13 @@ export default async function handler(req: any, res: any) {
       const storeData = storeSnap.data() || {};
       const settings = storeData.settings || {};
 
+      // 1.0 Store Closed Guard: reject new orders when merchant has paused the store
+      if (settings.isStoreClosed === true) {
+        const closedErr: any = new Error('المتجر مغلق حالياً ولا يستقبل طلبات جديدة');
+        closedErr.statusCode = 403;
+        throw closedErr;
+      }
+
       // 1a. Delivery Zone Evaluation (Radius & City safeguard)
       const zoneCheck = evaluateDeliveryZoneEligibility({
         deliveryType: customer.deliveryType,
@@ -555,7 +562,8 @@ export default async function handler(req: any, res: any) {
     });
   } catch (err: any) {
     console.error('Order creation transaction failed:', err);
-    return res.status(400).json({
+    const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+    return res.status(statusCode).json({
       error: err.message || 'فشلت معالجة الطلب في الخادم.',
       success: false,
     });

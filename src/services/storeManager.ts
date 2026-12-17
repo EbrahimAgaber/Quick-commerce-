@@ -1995,7 +1995,7 @@ export class StoreManager {
               success: true,
               order: data.order,
             };
-          } else if (res.status === 400 || res.status === 429) {
+          } else if (res.status === 400 || res.status === 403 || res.status === 429) {
             return {
               success: false,
               error: data?.error || 'تعذر تسجيل الطلب في الخادم. يرجى مراجعة البيانات.',
@@ -2022,6 +2022,14 @@ export class StoreManager {
           : INITIAL_AURORA_STORE.products;
 
       const storeSettings = store?.settings || DEFAULT_SETTINGS;
+
+      // Store Closed Guard: reject new orders when merchant has paused the store
+      if (storeSettings.isStoreClosed === true) {
+        return {
+          success: false,
+          error: 'المتجر مغلق حالياً ولا يستقبل طلبات جديدة',
+        };
+      }
 
       // Delivery Zone Evaluation (Radius & City safeguard)
       const zoneCheck = evaluateDeliveryZoneEligibility({

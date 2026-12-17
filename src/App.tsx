@@ -37,7 +37,7 @@ import { MerchantAuthGate } from './components/auth/MerchantAuthGate';
 import { Footer } from './components/layout/Footer';
 import { OrderNotificationToast } from './components/common/OrderNotificationToast';
 import { NotificationHub } from './services/notificationService';
-import { Plus, Sparkles, RotateCcw, Eye, EyeOff, Package, ShoppingBag, Store, Loader2 } from 'lucide-react';
+import { Plus, Sparkles, RotateCcw, Eye, EyeOff, Package, ShoppingBag, Store, Loader2, Clock } from 'lucide-react';
 
 // Code-Split Heavy Merchant & Secondary Modals via React.lazy
 const SaaSLandingPage = lazy(() =>
@@ -727,6 +727,10 @@ export default function App() {
     }, 0);
   }, [cart]);
 
+  const isStoreClosed = Boolean(settings?.isStoreClosed);
+  const storeClosedBannerText =
+    settings?.storeClosedMessage?.trim() || 'المتجر مغلق حالياً ولا يستقبل طلبات جديدة';
+
   // Cart handlers
   const handleAddToCart = (
     product: Product,
@@ -735,6 +739,7 @@ export default function App() {
     replaceExisting = false,
     showToast = true
   ) => {
+    if (isStoreClosed) return;
     const cleanVariant = (!variant || variant === 'الخيار الافتراضي') ? '' : variant;
     setCart((prev) => {
       const existingIdx = prev.findIndex((item) => {
@@ -769,7 +774,7 @@ export default function App() {
   // Smart Quick Add: If product has multiple variants or is sold by weight/fraction, open ProductModal so buyer picks their option
   const handleQuickAdd = (product: Product, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!product.inStock) return;
+    if (!product.inStock || isStoreClosed) return;
     const realVariants = (product.variants || []).filter((v) => v && v !== 'الخيار الافتراضي');
     const unitMeta = getProductUnitMeta(product.unit);
     const isFractional = Boolean(unitMeta?.allowDecimal || ['kg', 'meter', 'liter', 'tola'].includes(product.unit || ''));
@@ -831,7 +836,7 @@ export default function App() {
 
   // Reorder past order items into active shopping cart
   const handleReorderOrder = (order: Order) => {
-    if (!order) return;
+    if (!order || isStoreClosed) return;
 
     const itemsToAdd: { product: Product; variant: string; quantity: number }[] = [];
 
@@ -1320,6 +1325,31 @@ export default function App() {
         <>
           <AnnouncementBar settings={settings} />
 
+          {/* Polite Store-Closed Banner (Existing order tracking remains accessible) */}
+          {isStoreClosed && (
+            <div
+              role="status"
+              className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2.5 text-xs sm:text-sm"
+            >
+              <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{storeClosedBannerText}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackerInitialId('');
+                    setIsTrackerOpen(true);
+                  }}
+                  className="text-xs font-bold text-amber-900 underline hover:text-amber-700 cursor-pointer shrink-0"
+                >
+                  تتبع طلب سابق
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* If mobile frame preview selected by owner, wrap in simulated phone bezel */}
           {isStoreOwner && !isShopperPreviewOnly && devicePreview === 'mobile' ? (
             <div className="flex-1 py-8 px-4 flex justify-center bg-stone-300/60">
@@ -1354,6 +1384,7 @@ export default function App() {
                       setSearchQuery('');
                     }}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
+                    isStoreClosed={isStoreClosed}
                   />
                 </div>
 
@@ -1437,6 +1468,7 @@ export default function App() {
                       setSearchQuery('');
                     }}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
+                    isStoreClosed={isStoreClosed}
                   />
                 )}
               </div>
@@ -1542,6 +1574,8 @@ export default function App() {
             appliedPromo={appliedPromo}
             onOrderSuccess={handleOrderSuccess}
             storeId={activeStore.id}
+            isStoreClosed={isStoreClosed}
+            storeClosedMessage={settings?.storeClosedMessage}
           />
         )}
 
@@ -1607,14 +1641,18 @@ export default function App() {
           product={selectedProduct}
           settings={settings}
           storeSlug={activeStore.slug}
+          isStoreClosed={isStoreClosed}
+          storeClosedMessage={settings?.storeClosedMessage}
           onClose={() => setSelectedProduct(null)}
           onAddToCart={(prod, variant, qty) => {
+            if (isStoreClosed) return;
             // Close ProductModal cleanly before opening CartDrawer to prevent overlapping z-50 overlays
             setSelectedProduct(null);
             handleAddToCart(prod, variant, qty, true, false);
             setIsCartOpen(true);
           }}
           onBuyNow={(prod, variant, qty) => {
+            if (isStoreClosed) return;
             // 1-click direct checkout: add selected item/variant and jump straight to CheckoutModal
             setSelectedProduct(null);
             setIsCartOpen(false);
@@ -1632,6 +1670,7 @@ export default function App() {
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onProceedToCheckout={() => {
+          if (isStoreClosed) return;
           setIsCartOpen(false);
           setIsCheckoutOpen(true);
         }}
@@ -1641,6 +1680,8 @@ export default function App() {
         appliedPromo={appliedPromo}
         onApplyPromo={setAppliedPromo}
         storeId={activeStore.id}
+        isStoreClosed={isStoreClosed}
+        storeClosedMessage={settings?.storeClosedMessage}
       />
 
       {/* 6. Order Success Celebration Modal */}
@@ -1666,6 +1707,7 @@ export default function App() {
         onOpenCheckout={() => {
           setIsCartToastOpen(false);
           setIsCartOpen(false);
+          if (isStoreClosed) return;
           setIsCheckoutOpen(true);
         }}
         onOpenCart={() => {

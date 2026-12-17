@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CartItem, PromoCode, StoreSettings, getProductUnitLabel, getProductUnitMeta } from '../../types/store';
-import { X, Trash2, ShoppingBag, ArrowLeft, Sparkles, Truck, Tag, Check, Loader2 } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowLeft, Sparkles, Truck, Tag, Check, Loader2, Clock } from 'lucide-react';
 import { ProductImage } from '../common/ProductImage';
 import { apiUrl } from '../../utils/apiUrl';
 
@@ -18,6 +18,8 @@ interface CartDrawerProps {
   appliedPromo: PromoCode | null;
   onApplyPromo: (promo: PromoCode | null) => void;
   storeId?: string;
+  isStoreClosed?: boolean;
+  storeClosedMessage?: string;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -33,7 +35,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   appliedPromo,
   onApplyPromo,
   storeId,
+  isStoreClosed,
+  storeClosedMessage,
 }) => {
+  const closed = Boolean(isStoreClosed ?? settings.isStoreClosed);
+  const closedNotice =
+    (storeClosedMessage ?? settings.storeClosedMessage)?.trim() ||
+    'المتجر مغلق حالياً ولا يستقبل طلبات جديدة';
 
   const [couponInput, setCouponInput] = useState(appliedPromo?.code || '');
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -492,15 +500,43 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
             </div>
 
+            {/* Closed Store Notice */}
+            {closed && (
+              <div
+                role="status"
+                className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2"
+              >
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{closedNotice}</span>
+              </div>
+            )}
+
             {/* Checkout Action Button */}
             <button
               type="button"
-              onClick={onProceedToCheckout}
-              className="w-full min-h-[48px] py-3.5 px-4 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-all active:scale-[0.98] cursor-pointer"
-              style={{ backgroundColor: brand.primaryColor }}
+              disabled={closed}
+              onClick={() => {
+                if (closed) return;
+                onProceedToCheckout();
+              }}
+              className={`w-full min-h-[48px] py-3.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all ${
+                closed
+                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                  : 'text-white hover:opacity-95 active:scale-[0.98] cursor-pointer'
+              }`}
+              style={closed ? undefined : { backgroundColor: brand.primaryColor }}
             >
-              <span>متابعة إتمام الطلب</span>
-              <ArrowLeft className="w-4 h-4" style={{ color: brand.highlightColor || '#A5F3B6' }} />
+              {closed ? (
+                <>
+                  <Clock className="w-4 h-4" />
+                  <span>المتجر مغلق حالياً</span>
+                </>
+              ) : (
+                <>
+                  <span>متابعة إتمام الطلب</span>
+                  <ArrowLeft className="w-4 h-4" style={{ color: brand.highlightColor || '#A5F3B6' }} />
+                </>
+              )}
             </button>
           </div>
         )}

@@ -973,6 +973,23 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     setTimeout(() => setSyncMessage(null), 3000);
   };
 
+  const handleToggleStoreClosed = () => {
+    const nextClosed = !Boolean(settings.isStoreClosed);
+    const nextSettings: StoreSettings = {
+      ...editableSettings,
+      ...settings,
+      isStoreClosed: nextClosed,
+    };
+    setEditableSettings(nextSettings);
+    onUpdateSettings(nextSettings);
+    setSyncMessage(
+      nextClosed
+        ? '⏸️ تم إغلاق المتجر مؤقتاً — تم إيقاف استقبال الطلبات الجديدة.'
+        : '✅ تم فتح المتجر — استقبال الطلبات الجديدة مفعّل الآن.'
+    );
+    setTimeout(() => setSyncMessage(null), 3500);
+  };
+
   const handleSavePolicies = () => {
     onUpdatePolicies(editablePolicies);
     setSyncMessage('✅ تم حفظ سياسات المتجر والضمان بنجاح!');
@@ -1019,6 +1036,29 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 <h2 className="text-lg sm:text-xl font-black truncate" style={{ color: brand.primaryColor }}>
                   {settings.storeName}
                 </h2>
+                {/* 1-Click Store Open / Closed Toggle */}
+                <button
+                  type="button"
+                  onClick={handleToggleStoreClosed}
+                  aria-pressed={Boolean(settings.isStoreClosed)}
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    settings.isStoreClosed
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                  }`}
+                  title={
+                    settings.isStoreClosed
+                      ? 'اضغط لفتح المتجر واستئناف استقبال الطلبات'
+                      : 'اضغط لإغلاق المتجر مؤقتاً وإيقاف استقبال الطلبات الجديدة'
+                  }
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      settings.isStoreClosed ? 'bg-rose-500' : 'bg-emerald-500 animate-pulse'
+                    }`}
+                  />
+                  <span>{settings.isStoreClosed ? 'المتجر مغلق — الطلبات متوقفة' : 'المتجر مفتوح'}</span>
+                </button>
                 {/* Live Cloud Sync Badge */}
                 <button
                   type="button"

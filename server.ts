@@ -1025,6 +1025,14 @@ export async function handleLocalStoreApiRequest(
       const storeProducts = Array.isArray(store.products) ? store.products : [];
       const storeSettings = store.settings || DEFAULT_SETTINGS;
 
+      if (storeSettings.isStoreClosed === true) {
+        sendJson(res, 403, {
+          success: false,
+          error: 'المتجر مغلق حالياً ولا يستقبل طلبات جديدة',
+        });
+        return true;
+      }
+
       // Idempotency check: if order with this idempotencyKey already exists in store
       if (idempotencyKey) {
         const existingOrder = (store.orders || []).find((o: any) => o.idempotencyKey === idempotencyKey);

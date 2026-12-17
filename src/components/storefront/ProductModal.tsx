@@ -5,7 +5,7 @@ import {
   getProductUnitLabel, 
   getProductUnitMeta 
 } from '../../types/store';
-import { X, Check, ShoppingBag, MessageCircle, Share2, Flame, Zap } from 'lucide-react';
+import { X, Check, ShoppingBag, MessageCircle, Share2, Flame, Zap, Clock } from 'lucide-react';
 import { createWhatsAppUrl } from '../../utils/whatsappInvoice';
 import { buildShareableStoreUrl } from '../../utils/urlRouter';
 import { getZatcaComplianceType } from '../../utils/zatca';
@@ -20,6 +20,8 @@ interface ProductModalProps {
   onClose: () => void;
   onAddToCart: (product: Product, variant: string, quantity: number) => void;
   onBuyNow?: (product: Product, variant: string, quantity: number) => void;
+  isStoreClosed?: boolean;
+  storeClosedMessage?: string;
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({
@@ -29,6 +31,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   onClose,
   onAddToCart,
   onBuyNow,
+  isStoreClosed,
+  storeClosedMessage,
 }) => {
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
@@ -98,6 +102,10 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const maxStock = typeof product.stockQuantity === 'number' ? product.stockQuantity : undefined;
   const isOutOfStock = !product.inStock || (maxStock !== undefined && maxStock <= 0);
+  const closed = Boolean(isStoreClosed ?? settings.isStoreClosed);
+  const closedNotice =
+    (storeClosedMessage ?? settings.storeClosedMessage)?.trim() ||
+    'المتجر مغلق حالياً ولا يستقبل طلبات جديدة';
 
   const handleQuantityInputChange = (val: string) => {
     const norm = normalizeArabicDigits(val).replace(/[^0-9.]/g, '');
@@ -128,14 +136,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const calculatedLineTotal = Math.round(currentPrice * quantity * 100) / 100;
 
   const handleAdd = () => {
-    if (isOutOfStock) return;
+    if (isOutOfStock || closed) return;
     const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
     setIsSuccess(true);
     onAddToCart(product, selectedVariant, finalQty);
   };
 
   const handleBuyNowClick = () => {
-    if (isOutOfStock || !onBuyNow) return;
+    if (isOutOfStock || closed || !onBuyNow) return;
     const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
     onBuyNow(product, selectedVariant, finalQty);
   };
@@ -433,7 +441,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
         {/* Sticky Thumb-Zone Bottom Purchase Bar */}
         <div className="sticky bottom-0 bg-white border-t border-stone-200 p-3 sm:p-4 pb-safe space-y-2 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
-          {!isOutOfStock && onBuyNow ? (
+          {closed ? (
+            <div
+              role="status"
+              className="w-full py-3 px-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 text-center"
+            >
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{closedNotice}</span>
+            </div>
+          ) : !isOutOfStock && onBuyNow ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"

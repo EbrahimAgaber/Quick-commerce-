@@ -707,6 +707,76 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     </p>
                   </div>
 
+                  {/* Store Open/Closed & Order Acceptance Card */}
+                  <div
+                    className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                      editableSettings.isStoreClosed
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : 'bg-emerald-50/50 border-emerald-200/80'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              editableSettings.isStoreClosed ? 'bg-rose-500' : 'bg-emerald-500'
+                            }`}
+                          />
+                          <h4 className="text-sm font-black text-stone-900">
+                            حالة المتجر واستقبال الطلبات
+                          </h4>
+                        </div>
+                        <p className="text-[11px] text-stone-600 leading-relaxed">
+                          {editableSettings.isStoreClosed
+                            ? 'المتجر مغلق حالياً: يمكن للعملاء تصفح المنتجات وتتبع طلباتهم السابقة، لكن لا يمكنهم إنشاء طلبات جديدة.'
+                            : 'المتجر مفتوح ويستقبل الطلبات الجديدة بشكل طبيعي.'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(editableSettings.isStoreClosed)}
+                        onClick={() =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            isStoreClosed: !Boolean(editableSettings.isStoreClosed),
+                          })
+                        }
+                        className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer shrink-0 flex items-center gap-2 ${
+                          editableSettings.isStoreClosed
+                            ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
+                            : 'bg-white hover:bg-stone-50 text-stone-800 border-stone-300'
+                        }`}
+                      >
+                        <span>
+                          {editableSettings.isStoreClosed
+                            ? 'مغلق — اضغط لفتح المتجر'
+                            : 'إغلاق المتجر وإيقاف الطلبات'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="text-xs">
+                      <label className="block font-bold text-stone-700 mb-1">
+                        رسالة إغلاق المتجر (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.storeClosedMessage || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            storeClosedMessage: e.target.value,
+                          })
+                        }
+                        placeholder="مثال: نعود لاستقبال الطلبات غداً الساعة 9 صباحاً"
+                        className="w-full px-3.5 py-2 bg-white border border-stone-200 rounded-xl focus:border-blue-500 focus:outline-none text-xs"
+                      />
+                    </div>
+                  </div>
+
                   {/* Logo Upload Bar */}
                   <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-3">

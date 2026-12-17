@@ -116,6 +116,8 @@ export interface StoreSettings {
   deliveryZoneType?: 'anywhere' | 'radius' | 'city_only'; // Delivery coverage safeguard
   maxDeliveryRadiusKm?: number; // e.g. 30 (30km from store coordinates)
   customDeliveryOutOfZoneMessage?: string; // Optional custom polite notice to shoppers
+  isStoreClosed?: boolean; // When true, storefront pauses new orders while keeping browsing & order tracking open
+  storeClosedMessage?: string; // Optional custom message shown to shoppers when store is closed
 }
 
 export type ProductUnit =

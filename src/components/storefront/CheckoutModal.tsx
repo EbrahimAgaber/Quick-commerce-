@@ -91,6 +91,8 @@ interface CheckoutModalProps {
   appliedPromo?: PromoCode | null;
   onOrderSuccess: (order: Order) => void;
   storeId?: string;
+  isStoreClosed?: boolean;
+  storeClosedMessage?: string;
 }
 
 const DEFAULT_CITIES = [
@@ -166,7 +168,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   appliedPromo,
   onOrderSuccess,
   storeId,
+  isStoreClosed,
+  storeClosedMessage,
 }) => {
+  const closed = Boolean(isStoreClosed ?? settings.isStoreClosed);
+  const closedNotice =
+    (storeClosedMessage ?? settings.storeClosedMessage)?.trim() ||
+    'المتجر مغلق حالياً ولا يستقبل طلبات جديدة';
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
     accentColor: '#0077FF',
@@ -626,6 +634,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
+    if (closed) {
+      setErrorMsg(closedNotice);
+      return;
+    }
+
     if (!isPdplConsentAccepted) {
       setErrorMsg('يرجى الموافقة على شروط معالجة البيانات وفق نظام حماية البيانات الشخصية السعودي لإتمام الطلب.');
       return;
@@ -832,6 +845,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Closed Store Banner */}
+        {closed && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>{closedNotice}</span>
+          </div>
+        )}
 
         {/* Error Banner */}
         {errorMsg && (
@@ -1640,9 +1664,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  style={{ backgroundColor: brand.accentColor }}
-                  className="flex-1 py-3.5 px-4 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-lg hover:brightness-105 transition-all cursor-pointer disabled:opacity-50"
+                  disabled={isSubmitting || closed}
+                  style={closed ? undefined : { backgroundColor: brand.accentColor }}
+                  className={`flex-1 py-3.5 px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-lg transition-all disabled:opacity-50 ${
+                    closed
+                      ? 'bg-stone-300 text-stone-600 cursor-not-allowed'
+                      : 'text-white hover:brightness-105 cursor-pointer'
+                  }`}
                 >
                   {isSubmitting ? (
                     <>
@@ -1683,11 +1711,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           <div className="sticky bottom-0 px-4 sm:px-6 pt-3 pb-safe bg-white border-t border-stone-200 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
             <button
               type="button"
+              disabled={closed}
               onClick={handleNextFromStep1}
-              className="w-full min-h-[48px] py-3.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+              className="w-full min-h-[48px] py-3.5 px-4 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 disabled:text-stone-600 disabled:cursor-not-allowed text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
             >
-              <span>المتابعة إلى طريقة الدفع</span>
-              <ChevronLeft className="w-4 h-4" />
+              <span>{closed ? 'المتجر مغلق حالياً' : 'المتابعة إلى طريقة الدفع'}</span>
+              {!closed && <ChevronLeft className="w-4 h-4" />}
             </button>
           </div>
         )}
@@ -1704,18 +1733,23 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </button>
             <button
               type="button"
+              disabled={closed}
               onClick={() => {
                 setErrorMsg('');
+                if (closed) {
+                  setErrorMsg(closedNotice);
+                  return;
+                }
                 if (isBankTransferSelected && !bankTransferReceiptDataUrl.trim()) {
                   setErrorMsg('يرجى إرفاق صورة إيصال التحويل البنكي للمتابعة وإتمام الطلب.');
                   return;
                 }
                 setCurrentStep(3);
               }}
-              className="flex-1 min-h-[48px] py-3 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              className="flex-1 min-h-[48px] py-3 px-4 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 disabled:text-stone-600 disabled:cursor-not-allowed text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
-              <span>مراجعة وتأكيد الطلب</span>
-              <ChevronLeft className="w-4 h-4" />
+              <span>{closed ? 'المتجر مغلق حالياً' : 'مراجعة وتأكيد الطلب'}</span>
+              {!closed && <ChevronLeft className="w-4 h-4" />}
             </button>
           </div>
         )}
