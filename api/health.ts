@@ -18,19 +18,30 @@ export default async function handler(req: any, res: any) {
   }
 
   const startTime = performance.now();
-  const db = getAdminFirestore();
 
   let firestoreStatus: 'operational' | 'degraded' = 'operational';
   let firestorePingMs = 0;
 
-  try {
-    const fsStart = performance.now();
-    // Lightweight read ping on health check sentinel doc
-    await db.collection('_health_check').doc('sentinel').get();
-    firestorePingMs = Math.round(performance.now() - fsStart);
-  } catch (fsErr) {
-    console.warn('Health check Firestore ping warning:', fsErr);
+  const hasAdminCreds = Boolean(
+    (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    process.env.FIRESTORE_EMULATOR_HOST
+  );
+  const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+
+  if (!hasAdminCreds && !isTestEnv) {
     firestoreStatus = 'degraded';
+  } else {
+    try {
+      const db = getAdminFirestore();
+      const fsStart = performance.now();
+      // Lightweight read ping on health check sentinel doc
+      await db.collection('_health_check').doc('sentinel').get();
+      firestorePingMs = Math.round(performance.now() - fsStart);
+    } catch (fsErr) {
+      console.warn('Health check Firestore ping warning:', fsErr);
+      firestoreStatus = 'degraded';
+    }
   }
 
   // Verify carrier integration engine
