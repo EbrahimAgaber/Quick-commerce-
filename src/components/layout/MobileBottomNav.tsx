@@ -67,10 +67,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         {/* Tab 2: Search & Filter */}
         <button
           type="button"
-          onClick={() => {
-            onSelectTab('search');
-            onToggleSearch();
-          }}
+          onClick={() => onSelectTab('search')}
           className={`flex flex-col items-center justify-center min-h-[48px] py-1 transition-all active:scale-95 cursor-pointer min-w-0 ${
             activeTab === 'search' ? 'font-bold' : 'text-slate-500 font-medium'
           }`}
@@ -88,10 +85,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         {/* Tab 3: Order Tracker */}
         <button
           type="button"
-          onClick={() => {
-            onSelectTab('tracker');
-            onOpenTracker();
-          }}
+          onClick={() => onSelectTab('tracker')}
           className={`flex flex-col items-center justify-center min-h-[48px] py-1 transition-all active:scale-95 cursor-pointer min-w-0 ${
             activeTab === 'tracker' ? 'font-bold' : 'text-slate-500 font-medium'
           }`}
@@ -125,10 +119,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         ) : (
           <button
             type="button"
-            onClick={() => {
-              onSelectTab('cart');
-              onOpenCart();
-            }}
+            onClick={() => onSelectTab('cart')}
             className="flex flex-col items-center justify-center min-h-[48px] py-1 transition-all active:scale-95 cursor-pointer text-slate-700 relative min-w-0"
           >
             <div

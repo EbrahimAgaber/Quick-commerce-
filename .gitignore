@@ -17,3 +17,14 @@ data/
 !data/stores.sample.json
 *.bak
 public/uploads/test_*
+
+# Capacitor / Native mobile build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+ios/App/Pods/
+ios/App/App/public/
+ios/DerivedData/

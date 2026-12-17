@@ -628,136 +628,69 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   ];
 
   return (
-    <div className="animate-in fade-in duration-200">
-      <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 items-start">
-        {/* Sidebar Navigation (Desktop) & Scrollable Pills (Mobile) */}
-        <aside className="lg:sticky lg:top-6 space-y-3">
-          {/* Mobile horizontal pill bar */}
-          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-            {navItems.map((item) => {
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveSection(item.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
-                    isActive
-                      ? 'text-white shadow-xs border-transparent'
-                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                  }`}
-                  style={isActive ? { backgroundColor: brand.primaryColor } : undefined}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.alert && (
-                    <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Desktop clean vertical sidebar */}
-          <div className="hidden lg:block bg-white rounded-3xl border border-stone-200 p-2.5 shadow-2xs space-y-1">
-            <div className="px-3 py-2 border-b border-stone-100 mb-1">
-              <p className="text-xs font-black text-stone-900">أقسام الإعدادات</p>
-              <p className="text-[11px] text-stone-400 mt-0.5">اختر قسماً للتعديل بوضوح</p>
-            </div>
-            {navItems.map((item) => {
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveSection(item.id)}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all cursor-pointer ${
-                    isActive
-                      ? 'text-white shadow-xs'
-                      : 'text-stone-700 hover:bg-stone-50'
-                  }`}
-                  style={isActive ? { backgroundColor: brand.primaryColor } : undefined}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`p-2 rounded-xl shrink-0 ${
-                        isActive
-                          ? 'bg-white/15 text-white'
-                          : 'bg-stone-100 text-stone-600'
-                      }`}
-                    >
-                      {item.icon}
-                    </span>
-                    <div className="min-w-0">
-                      <span className="block text-xs font-bold truncate">
-                        {item.label}
-                      </span>
-                      <span
-                        className={`block text-[10px] truncate ${
-                          isActive ? 'text-white/75' : 'text-stone-400'
-                        }`}
-                      >
-                        {item.subtitle}
-                      </span>
-                    </div>
-                  </div>
-                  {item.alert && (
-                    <span
-                      className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-200 shrink-0"
-                      title="يحتاج استكمال بيانات"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Quick Save Card in Desktop Sidebar */}
-          <div className="hidden lg:block bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-bold text-stone-700">حالة التعديلات</span>
-              {hasUnsavedChanges ? (
-                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold">
-                  تغييرات غير محفوظة
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                  محفوظ ✓
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={(e) => onSaveSettingsForm(e)}
-              className="w-full py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>حفظ جميع الإعدادات</span>
-            </button>
-          </div>
-        </aside>
-
-        {/* Main Focused Settings Content */}
-        <div className="space-y-6 min-w-0">
-          {/* Unsaved Changes Banner (Mobile & Desktop) */}
-          {hasUnsavedChanges && (
-            <div className="sticky top-3 z-20 bg-[#0F172A] text-white px-4 py-3 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
-              <div className="flex items-center gap-2 text-xs font-bold">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span>لديك تعديلات غير محفوظة في إعدادات المتجر</span>
-              </div>
+    <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Unified Top Section-Switcher Pill Bar (Desktop & Mobile) */}
+      <div className="sticky top-2 z-20 bg-white/95 backdrop-blur-md rounded-2xl border border-stone-200/90 p-2.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div
+          role="tablist"
+          aria-label="أقسام إعدادات المتجر"
+          className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5 lg:pb-0"
+        >
+          {navItems.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={(e) => onSaveSettingsForm(e)}
-                className="px-4 py-1.5 bg-[#2563EB] hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveSection(item.id)}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
+                  isActive
+                    ? 'text-white shadow-2xs border-transparent'
+                    : 'bg-stone-50/80 text-stone-700 border-stone-200/80 hover:bg-stone-100'
+                }`}
+                style={isActive ? { backgroundColor: brand.primaryColor } : undefined}
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>حفظ التغييرات الآن</span>
+                {item.icon}
+                <span>{item.label}</span>
+                {item.alert && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-400 ring-2 ring-amber-200/80 shrink-0"
+                    title="يحتاج استكمال بيانات"
+                  />
+                )}
               </button>
-            </div>
-          )}
+            );
+          })}
+        </div>
 
-          <form onSubmit={onSaveSettingsForm} className="space-y-6">
+        {/* Inline Save Status & Quick Save Button */}
+        <div className="flex items-center justify-between lg:justify-end gap-2 border-t lg:border-t-0 border-stone-100 pt-2 lg:pt-0 shrink-0">
+          {hasUnsavedChanges ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span>تغييرات غير محفوظة</span>
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+              محفوظ ✓
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => onSaveSettingsForm(e)}
+            className="py-2 px-4 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>حفظ الإعدادات</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Focused Settings Content */}
+      <div className="space-y-6 min-w-0">
+        <form onSubmit={onSaveSettingsForm} className="space-y-6">
             {/* ============================================================== */}
             {/* SECTION 1: STORE INFO & BRANDING                               */}
             {/* ============================================================== */}
@@ -3718,7 +3651,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           </form>
         </div>
-      </div>
 
       {/* Interactive Store Location Pinning Modal */}
       <LocationPickerModal

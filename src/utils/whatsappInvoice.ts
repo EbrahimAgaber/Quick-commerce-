@@ -1,6 +1,7 @@
 import { Order, StoreSettings, getProductUnitLabel } from '../types/store';
 import { normalizeArabicDigits, toWhatsAppNumber } from './digits';
 import { getZatcaComplianceType } from './zatca';
+import { publicWebUrl } from './apiUrl';
 
 /**
  * Generates a high-entropy, collision-resistant order reference (e.g. "BA-8F3K9M2X").
@@ -100,9 +101,7 @@ export function buildWhatsAppInvoiceMessage(order: Order, settings: StoreSetting
       ? '\n📄 *الضريبة:* منشأة غير مسجلة في ضريبة القيمة المضافة'
       : `\n🧾 *الضريبة:* الأسعار شاملة ضريبة القيمة المضافة 15%${settings.vatNumber ? ` (الرقم الضريبي: ${settings.vatNumber})` : ''}`;
 
-  const trackingOrigin = typeof window !== 'undefined' && window.location?.origin
-    ? window.location.origin
-    : 'https://quick-ecommerce-saas-app.web.app';
+  const trackingOrigin = publicWebUrl() || 'https://quick-ecommerce-saas-app.web.app';
 
   const resolvedSlug = storeSlug || order.storeSlug || settings.storeSlug || '';
   const slugParam = resolvedSlug ? `store=${encodeURIComponent(resolvedSlug)}&` : '';
@@ -182,9 +181,7 @@ export function buildMerchantCustomerUpdateMessage(order: Order, settings: Store
 
   const statusLabel = statusMap[order.status] || `حالة الطلب: ${order.status}`;
 
-  const trackingOrigin = typeof window !== 'undefined' && window.location?.origin
-    ? window.location.origin
-    : 'https://quick-ecommerce-saas-app.web.app';
+  const trackingOrigin = publicWebUrl() || 'https://quick-ecommerce-saas-app.web.app';
 
   const resolvedSlug = storeSlug || order.storeSlug || settings.storeSlug || '';
   const slugParam = resolvedSlug ? `store=${encodeURIComponent(resolvedSlug)}&` : '';

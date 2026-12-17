@@ -1,4 +1,5 @@
 import { getFirebaseIdToken } from './firebase';
+import { apiUrl } from '../utils/apiUrl';
 
 /**
  * Client-Side AI Service that connects to the hardened serverless proxy (/api/generate).
@@ -30,7 +31,7 @@ export async function requestAIGeneration(
       'Authorization': `Bearer ${idToken}`,
     };
 
-    const response = await fetch('/api/generate', {
+    const response = await fetch(apiUrl('/api/generate'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ prompt, templateKey }),

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Order, StoreSettings } from '../../types/store';
 import { StoreManager } from '../../services/storeManager';
+import { apiUrl, publicWebUrl } from '../../utils/apiUrl';
 import {
   X,
   Lock,
@@ -79,11 +80,11 @@ export const PaylinkPaymentModal: React.FC<PaylinkPaymentModalProps> = ({
     try {
       const cleanOrderId = String(order.id || '').replace(/#/g, '').trim();
       const targetSlug = storeSlug || settings.storeSlug || canonicalStoreId;
-      const callBackUrl = `${window.location.origin}/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(cleanOrderId)}&paylink_callback=1`;
-      const cancelUrl = `${window.location.origin}/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(cleanOrderId)}&paylink_cancel=1`;
+      const callBackUrl = publicWebUrl(`/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(cleanOrderId)}&paylink_callback=1`);
+      const cancelUrl = publicWebUrl(`/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(cleanOrderId)}&paylink_cancel=1`);
 
       // Always create Paylink invoice server-side so merchant secret keys are never exposed to the browser
-      const res = await fetch('/api/createPaylinkInvoice', {
+      const res = await fetch(apiUrl('/api/createPaylinkInvoice'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
@@ -166,7 +167,7 @@ export const PaylinkPaymentModal: React.FC<PaylinkPaymentModalProps> = ({
 
     try {
       // Always verify Paylink payment server-side via /api/verifyPaylinkPayment
-      const res = await fetch('/api/verifyPaylinkPayment', {
+      const res = await fetch(apiUrl('/api/verifyPaylinkPayment'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({

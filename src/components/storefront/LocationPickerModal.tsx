@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { apiUrl } from '../../utils/apiUrl';
 import {
   APIProvider,
   Map,
@@ -496,7 +497,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const handleReverseGeocode = async (targetLat: number, targetLng: number) => {
     try {
       setIsReverseGeocoding(true);
-      const res = await fetch(`/api/geo/reverseGeocode?lat=${targetLat}&lng=${targetLng}`);
+      const res = await fetch(apiUrl(`/api/geo/reverseGeocode?lat=${targetLat}&lng=${targetLng}`));
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.formattedAddress) {

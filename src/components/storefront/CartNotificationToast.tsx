@@ -52,7 +52,7 @@ export const CartNotificationToast: React.FC<CartNotificationToastProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 sm:bottom-6 start-4 end-4 sm:start-6 sm:end-auto z-40 sm:max-w-md w-auto animate-in slide-in-from-bottom-5 duration-200"
+      className="fixed bottom-[calc(5.25rem+var(--safe-area-inset-bottom))] sm:bottom-6 start-4 end-4 sm:start-6 sm:end-auto z-40 sm:max-w-md w-auto animate-in slide-in-from-bottom-5 duration-200"
     >
       <div className="bg-white/95 backdrop-blur-md border border-stone-200/90 rounded-2xl shadow-2xl p-3.5 sm:p-4 text-stone-900 space-y-3">
         {/* Top notification row */}
@@ -67,11 +67,12 @@ export const CartNotificationToast: React.FC<CartNotificationToastProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-6 h-6 rounded-full text-stone-400 hover:text-stone-700 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-10 h-10 min-w-[40px] min-h-[40px] -m-1.5 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer"
             aria-label="إغلاق الإشعار"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -96,8 +97,8 @@ export const CartNotificationToast: React.FC<CartNotificationToastProps> = ({
                 </>
               )}
               <span>•</span>
-              <span className="font-bold text-stone-900">
-                {(effectivePrice * quantity).toLocaleString('ar-SA')} {settings.currency}
+              <span className="font-bold font-mono tabular-nums text-stone-900">
+                {(effectivePrice * quantity).toLocaleString('en-US')} {settings.currency}
               </span>
             </div>
           </div>

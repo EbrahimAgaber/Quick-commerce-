@@ -30,6 +30,31 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const heroSubtitle = settings.heroSubtitle || settings.tagline;
   const eyebrowSubtitle = settings.storeSubtitle && settings.storeSubtitle !== heroSubtitle ? settings.storeSubtitle : '';
 
+  const configuredMethods = Array.isArray(settings.paymentMethods) ? settings.paymentMethods : [];
+  const hasOnlineCards =
+    settings.enableOnlinePayments !== false &&
+    configuredMethods.some(
+      (m) =>
+        m.includes('مدى') ||
+        m.includes('بطاق') ||
+        m.includes('فيزا') ||
+        m.includes('Apple') ||
+        m.toLowerCase().includes('card')
+    );
+  const hasBankMethod = configuredMethods.some(
+    (m) => m.includes('بنكي') || m.includes('تحويل') || m.toLowerCase().includes('bank')
+  );
+  const hasCodMethod = configuredMethods.some(
+    (m) => m.includes('الاستلام') || m.toLowerCase().includes('cod') || m.toLowerCase().includes('cash')
+  );
+  const paymentTrustLabels: string[] = [
+    ...(hasOnlineCards ? ['مدى و Apple Pay'] : []),
+    ...(hasBankMethod ? ['التحويل البنكي'] : []),
+    ...(hasCodMethod ? ['الدفع عند الاستلام'] : []),
+  ];
+  const paymentTrustText =
+    paymentTrustLabels.length > 0 ? paymentTrustLabels.join(' · ') : 'طرق دفع مرنة وآمنة';
+
   return (
     <section
       className="relative overflow-hidden rounded-2xl sm:rounded-3xl p-5 sm:p-8 mb-5 border w-full"
@@ -63,7 +88,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-600 font-medium">
             <span className="flex items-center gap-1.5">
               <CreditCard className="w-3.5 h-3.5 text-slate-400" />
-              <span>مدى و Apple Pay والدفع عند الاستلام</span>
+              <span>{paymentTrustText}</span>
             </span>
             <span aria-hidden="true" className="hidden sm:inline text-slate-300">·</span>
             <span className="flex items-center gap-1.5">

@@ -35,8 +35,6 @@ export const BrandCustomizerModal: React.FC<BrandCustomizerModalProps> = ({
   onSaveSettings,
   onClearAllProducts,
 }) => {
-  if (!isOpen) return null;
-
   const [activeTab, setActiveTab] = useState<'colors' | 'typography' | 'identity' | 'presets'>('colors');
   const [formData, setFormData] = useState<StoreSettings>({
     ...settings,
@@ -55,10 +53,13 @@ export const BrandCustomizerModal: React.FC<BrandCustomizerModalProps> = ({
 
   // Live injection whenever brandTheme changes
   useEffect(() => {
+    if (!isOpen) return;
     if (formData.brandTheme) {
       injectBrandThemeStyles(formData.brandTheme);
     }
-  }, [formData.brandTheme]);
+  }, [isOpen, formData.brandTheme]);
+
+  if (!isOpen) return null;
 
   const handleCloseWithoutSaving = () => {
     // Revert live-injected CSS variables back to the saved settings

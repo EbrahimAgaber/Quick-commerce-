@@ -1,3 +1,5 @@
+import { apiUrl } from '../utils/apiUrl';
+
 export interface WhatsAppBridgeStatus {
   status: 'disconnected' | 'connecting' | 'connected' | 'qr_ready';
   qrCodeDataUrl: string | null;
@@ -24,7 +26,7 @@ export class WhatsAppClientBridge {
    */
   public static async getStatus(): Promise<WhatsAppBridgeStatus> {
     try {
-      const res = await fetch(`${this.getApiBase()}/api/whatsapp/status`);
+      const res = await fetch(apiUrl('/api/whatsapp/status'));
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok || !contentType.includes('application/json')) {
         // Returned HTML (e.g. static hosting rewrite)
@@ -53,7 +55,7 @@ export class WhatsAppClientBridge {
    */
   public static async initiateConnection(): Promise<WhatsAppBridgeStatus> {
     try {
-      const res = await fetch(`${this.getApiBase()}/api/whatsapp/connect`, { method: 'POST' });
+      const res = await fetch(apiUrl('/api/whatsapp/connect'), { method: 'POST' });
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok || !contentType.includes('application/json')) {
         const isStaticHosting = typeof window !== 'undefined' && window.location.hostname.includes('web.app');
@@ -86,7 +88,7 @@ export class WhatsAppClientBridge {
    */
   public static async disconnect(): Promise<boolean> {
     try {
-      const res = await fetch(`${this.getApiBase()}/api/whatsapp/disconnect`, { method: 'POST' });
+      const res = await fetch(apiUrl('/api/whatsapp/disconnect'), { method: 'POST' });
       return res.ok;
     } catch {
       return false;
@@ -101,7 +103,7 @@ export class WhatsAppClientBridge {
     message: string
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     try {
-      const res = await fetch(`${this.getApiBase()}/api/whatsapp/send`, {
+      const res = await fetch(apiUrl('/api/whatsapp/send'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone, message }),

@@ -430,6 +430,66 @@ export default function App() {
   const [isMobileSearchExpanded, setIsMobileSearchExpanded] = useState(false);
   const [mobileActiveTab, setMobileActiveTab] = useState<'store' | 'search' | 'tracker' | 'cart' | 'dashboard'>('store');
 
+  // Wire Capacitor Android hardware back button to dismiss active modals/drawers in LIFO order
+  useEffect(() => {
+    const handleCapacitorBack = (e: Event) => {
+      if (isPlatformOwnerPortalOpen) {
+        e.preventDefault();
+        setIsPlatformOwnerPortalOpen(false);
+      } else if (isCaptainPortalOpen) {
+        e.preventDefault();
+        setIsCaptainPortalOpen(false);
+      } else if (isNewStoreWizardOpen) {
+        e.preventDefault();
+        setIsNewStoreWizardOpen(false);
+      } else if (isBrandStudioOpen) {
+        e.preventDefault();
+        setIsBrandStudioOpen(false);
+      } else if (isAuthModalOpen) {
+        e.preventDefault();
+        setIsAuthModalOpen(false);
+      } else if (isPoliciesOpen) {
+        e.preventDefault();
+        setIsPoliciesOpen(false);
+      } else if (isTrackerOpen) {
+        e.preventDefault();
+        setIsTrackerOpen(false);
+        setTrackerInitialId('');
+      } else if (completedOrder) {
+        e.preventDefault();
+        setCompletedOrder(null);
+      } else if (isCheckoutOpen) {
+        e.preventDefault();
+        setIsCheckoutOpen(false);
+      } else if (isCartOpen) {
+        e.preventDefault();
+        setIsCartOpen(false);
+      } else if (selectedProduct) {
+        e.preventDefault();
+        setSelectedProduct(null);
+      } else if (isMobileSearchExpanded) {
+        e.preventDefault();
+        setIsMobileSearchExpanded(false);
+        setMobileActiveTab('store');
+      }
+    };
+    window.addEventListener('capacitor-back-button', handleCapacitorBack);
+    return () => window.removeEventListener('capacitor-back-button', handleCapacitorBack);
+  }, [
+    isPlatformOwnerPortalOpen,
+    isCaptainPortalOpen,
+    isNewStoreWizardOpen,
+    isBrandStudioOpen,
+    isAuthModalOpen,
+    isPoliciesOpen,
+    isTrackerOpen,
+    completedOrder,
+    isCheckoutOpen,
+    isCartOpen,
+    selectedProduct,
+    isMobileSearchExpanded,
+  ]);
+
   const handleSelectStore = (storeId: string) => {
     const store = StoreManager.getStoreById(storeId);
     if (store) activeStoreIdRef.current = store.id;
@@ -1145,39 +1205,21 @@ export default function App() {
         </div>
       )}
 
-      {/* Merchant Shopper Preview Toggle Toast (Strictly shown ONLY to the verified store owner) */}
-      {isStoreOwner && (
+      {/* Slim Shopper Preview Exit Banner (Only shown when owner actively toggled shopper preview) */}
+      {isStoreOwner && isShopperPreviewOnly && (
         <div className="bg-stone-900 text-white text-xs px-4 py-1.5 flex items-center justify-between z-50">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>
-              {isShopperPreviewOnly ? 'وضع معاينة المتسوق (كما يراه عملاؤك تماماً)' : 'وضع مالك المتجر مفعّل'}
-            </span>
+            <span>وضع معاينة المتسوق (كما يراه عملاؤك تماماً)</span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setViewMode('landing')}
-              className="px-2.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-stone-200 text-[11px] font-medium transition-colors cursor-pointer"
-            >
-              الرئيسية للمنصة
-            </button>
-            <button
-              onClick={() => setIsShopperPreviewOnly(!isShopperPreviewOnly)}
-              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold transition-colors cursor-pointer"
-            >
-              {isShopperPreviewOnly ? (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  <span>إظهار أدوات الإدارة</span>
-                </>
-              ) : (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>معاينة كمتسوق</span>
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsShopperPreviewOnly(false)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span>إظهار أدوات الإدارة</span>
+          </button>
         </div>
       )}
 
@@ -1217,6 +1259,7 @@ export default function App() {
           setViewMode('landing');
         }}
         isShopperPreviewOnly={isShopperPreviewOnly}
+        onToggleShopperPreview={() => setIsShopperPreviewOnly((prev) => !prev)}
         isMobileSearchExpanded={isMobileSearchExpanded}
         onToggleMobileSearch={() => {
           setIsMobileSearchExpanded((prev) => !prev);
@@ -1425,32 +1468,6 @@ export default function App() {
             </main>
           )}
 
-          {/* Sticky Mobile Bottom Cart Bar for High Mobile Conversion (docked cleanly above mobile bottom nav) */}
-          {cartCount > 0 && !isCartOpen && !isCheckoutOpen && (
-            <div className="fixed bottom-18 inset-x-3.5 z-40 sm:hidden animate-in fade-in">
-              <button
-                onClick={() => setIsCartOpen(true)}
-                className="w-full py-3 px-4.5 rounded-2xl text-white shadow-xl flex items-center justify-between font-bold text-xs sm:text-sm active:scale-95 transition-transform cursor-pointer border border-white/10"
-                style={{ backgroundColor: brand.primaryColor }}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="w-5.5 h-5.5 rounded-full text-[11px] font-black flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: brand.accentColor, color: '#ffffff' }}
-                  >
-                    {cartCount}
-                  </span>
-                  <span>عرض السلة وإتمام الطلب</span>
-                </div>
-                <div className="flex items-center gap-1 font-mono tabular-nums text-xs font-black">
-                  <span>{cartTotal.toLocaleString('en-US')}</span>
-                  <span>{settings.currency}</span>
-                  <ShoppingBag className="w-4 h-4 mr-0.5" style={{ color: brand.highlightColor || '#86EFAC' }} />
-                </div>
-              </button>
-            </div>
-          )}
-
           <Footer
             settings={settings}
             onOpenPolicies={() => setIsPoliciesOpen(true)}
@@ -1617,9 +1634,17 @@ export default function App() {
           storeSlug={activeStore.slug}
           onClose={() => setSelectedProduct(null)}
           onAddToCart={(prod, variant, qty) => {
-            // When buyer adds from the detailed modal, replace or set the exact configured quantity and open cart drawer for immediate visual confirmation
-            handleAddToCart(prod, variant, qty, true);
+            // Close ProductModal cleanly before opening CartDrawer to prevent overlapping z-50 overlays
+            setSelectedProduct(null);
+            handleAddToCart(prod, variant, qty, true, false);
             setIsCartOpen(true);
+          }}
+          onBuyNow={(prod, variant, qty) => {
+            // 1-click direct checkout: add selected item/variant and jump straight to CheckoutModal
+            setSelectedProduct(null);
+            setIsCartOpen(false);
+            handleAddToCart(prod, variant, qty, true, false);
+            setIsCheckoutOpen(true);
           }}
         />
       )}

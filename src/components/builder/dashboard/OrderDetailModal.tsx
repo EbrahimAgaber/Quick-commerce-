@@ -19,6 +19,7 @@ import { AuthService } from '../../../services/authService';
 import { CarrierService } from '../../../services/carrierService';
 import type { PrintDocumentFormat } from '../../storefront/InvoiceModal';
 import { ProductImage } from '../../common/ProductImage';
+import { apiUrl } from '../../../utils/apiUrl';
 
 interface OrderDetailModalProps {
   isOpen: boolean;
@@ -111,7 +112,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       const token = await AuthService.getIdToken();
       if (token) {
         try {
-          const res = await fetch('/api/createShipment', {
+          const res = await fetch(apiUrl('/api/createShipment'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

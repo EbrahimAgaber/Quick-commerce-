@@ -35,24 +35,26 @@ export const StorePoliciesModal: React.FC<StorePoliciesModalProps> = ({
   policies,
   storeName,
 }) => {
-  if (!isOpen) return null;
-
   const validPolicies = Array.isArray(policies) ? policies.filter((p) => p && p.id && p.title) : [];
   const [activeTab, setActiveTab] = useState(validPolicies[0]?.id || '');
 
   useEffect(() => {
+    if (!isOpen) return;
     if (validPolicies.length > 0 && !validPolicies.some((p) => p.id === activeTab)) {
       setActiveTab(validPolicies[0].id);
     }
-  }, [validPolicies, activeTab]);
+  }, [isOpen, validPolicies, activeTab]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -113,8 +115,10 @@ export const StorePoliciesModal: React.FC<StorePoliciesModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
           </button>

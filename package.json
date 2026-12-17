@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "quick-ecommerce",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -16,19 +16,26 @@
     "deploy": "npm run build && npx firebase-tools deploy --only hosting,firestore",
     "deploy:rules": "npx firebase-tools deploy --only firestore:rules,firestore:indexes",
     "migrate:dry-run": "tsx scripts/migrateStoreData.ts --dry-run",
-    "migrate": "tsx scripts/migrateStoreData.ts"
+    "migrate": "tsx scripts/migrateStoreData.ts",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios",
+    "build:mobile": "npm run build && npx cap sync"
   },
   "engines": {
     "node": ">=20.0.0"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@google/genai": "^2.4.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/qrcode": "^1.5.6",
     "@vis.gl/react-google-maps": "^1.10.1",
-    "@vitejs/plugin-react": "^6.1.1",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
-    "dotenv": "^17.2.3",
     "firebase": "^13.0.0",
     "firebase-admin": "^14.5.0",
     "lucide-react": "^0.546.0",
@@ -36,19 +43,22 @@
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^8.3.0"
+    "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@firebase/rules-unit-testing": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/google.maps": "^3.66.7",
     "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
+    "@vitejs/plugin-react": "^6.1.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
+    "vite": "^8.3.0",
     "vitest": "^5.0.5"
   }
 }

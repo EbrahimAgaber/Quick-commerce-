@@ -17,7 +17,8 @@ import {
   Share2,
   Check,
   Truck,
-  X
+  X,
+  Eye
 } from 'lucide-react';
 
 export type AppViewMode = 'landing' | 'dashboard' | 'storefront';
@@ -48,6 +49,7 @@ interface NavbarProps {
   onOpenAuth?: () => void;
   onLogout?: () => void;
   isShopperPreviewOnly?: boolean;
+  onToggleShopperPreview?: () => void;
   isMobileSearchExpanded?: boolean;
   onToggleMobileSearch?: () => void;
 }
@@ -77,6 +79,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuth,
   onLogout,
   isShopperPreviewOnly = false,
+  onToggleShopperPreview,
   isMobileSearchExpanded = false,
   onToggleMobileSearch,
 }) => {
@@ -301,6 +304,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               )}
 
+              {viewMode === 'storefront' && onToggleShopperPreview && (
+                <button
+                  type="button"
+                  onClick={onToggleShopperPreview}
+                  className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                  title="معاينة المتجر كما يراه المتسوق"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>معاينة كمتسوق</span>
+                </button>
+              )}
+
               {/* Owner Profile Dropdown */}
               <div className="relative" ref={userMenuRef}>
                 <button
@@ -431,11 +446,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* Zone 3: Storefront Actions */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Mobile Search Toggle Button */}
+              {/* Tablet Search Toggle Button (Mobile < sm uses MobileBottomNav) */}
               <button
                 type="button"
                 onClick={toggleSearch}
-                className="md:hidden w-10 h-10 flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors active:scale-95 cursor-pointer"
+                className="hidden sm:flex md:hidden w-10 h-10 items-center justify-center rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors active:scale-95 cursor-pointer"
                 aria-label="البحث عن منتج"
               >
                 <Search className="w-5 h-5" style={{ color: isSearchVisible ? brand.accentColor : undefined }} />
@@ -467,33 +482,33 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               )}
 
-              {/* Track Order Button */}
+              {/* Track Order Button (Mobile < sm uses MobileBottomNav) */}
               <button
                 type="button"
                 onClick={onOpenTracker}
-                className="h-10 min-w-[40px] px-2.5 sm:px-3.5 flex items-center justify-center gap-1.5 text-xs sm:text-[13px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-xl transition-colors cursor-pointer active:scale-95"
+                className="hidden sm:flex h-10 min-w-[40px] px-2.5 sm:px-3.5 items-center justify-center gap-1.5 text-xs sm:text-[13px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-xl transition-colors cursor-pointer active:scale-95"
                 title="تتبع شحنتك وطلبك"
               >
                 <PackageCheck className="w-4 h-4 shrink-0" style={{ color: brand.accentColor }} />
-                <span className="hidden sm:inline">تتبع طلبك</span>
+                <span>تتبع طلبك</span>
               </button>
 
               {/* Store Policies */}
               <button
                 type="button"
                 onClick={onOpenPolicies}
-                className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer active:scale-95"
+                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer active:scale-95"
                 title="سياسات المتجر والضمان"
                 aria-label="سياسات المتجر"
               >
                 <Info className="w-4.5 h-4.5" />
               </button>
 
-              {/* Cart Drawer Trigger (Primary Header CTA) */}
+              {/* Cart Drawer Trigger (Desktop/Tablet Header CTA; Mobile < sm uses MobileBottomNav) */}
               <button
                 type="button"
                 onClick={onOpenCart}
-                className="relative flex items-center justify-center gap-2 px-3.5 sm:px-4 h-10 sm:h-11 text-white rounded-xl shadow-xs hover:opacity-95 transition-all active:scale-95 cursor-pointer"
+                className="hidden sm:flex relative items-center justify-center gap-2 px-3.5 sm:px-4 h-10 sm:h-11 text-white rounded-xl shadow-xs hover:opacity-95 transition-all active:scale-95 cursor-pointer"
                 style={{ backgroundColor: brand.primaryColor }}
                 aria-label="سلة المشتريات"
               >

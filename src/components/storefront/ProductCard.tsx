@@ -66,8 +66,16 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={() => onSelectProduct(product)}
-      className="group relative bg-white rounded-2xl overflow-hidden transition-all duration-200 flex flex-col cursor-pointer border hover:shadow-lg hover:shadow-slate-900/5 hover:-translate-y-0.5 active:scale-[0.99] select-none"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectProduct(product);
+        }
+      }}
+      className="group relative bg-white rounded-2xl overflow-hidden transition-all duration-200 flex flex-col cursor-pointer border hover:shadow-lg hover:shadow-slate-900/5 hover:-translate-y-0.5 active:scale-[0.99] select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
       style={{
         borderColor: brand.neutralColor,
         boxShadow: '0 1px 4px rgba(15,23,42,0.04)',
@@ -191,7 +199,7 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
             type="button"
             onClick={(e) => onQuickAdd(product, e)}
             disabled={isOutOfStock}
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
               isAddedJustNow
                 ? 'bg-emerald-600 text-white'
                 : !isOutOfStock

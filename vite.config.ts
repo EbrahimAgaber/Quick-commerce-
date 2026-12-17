@@ -100,6 +100,8 @@ export default defineConfig(() => {
               ignored: [
                 '**/data/**',
                 '**/public/uploads/**',
+                '**/android/**',
+                '**/ios/**',
                 '**/*.bak',
                 '**/*.tmp',
               ],

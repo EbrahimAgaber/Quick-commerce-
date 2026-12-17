@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Order, StoreSettings } from '../../types/store';
 import { StoreManager } from '../../services/storeManager';
+import { apiUrl, publicWebUrl } from '../../utils/apiUrl';
 import {
   X,
   ShieldCheck,
@@ -97,7 +98,7 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
         let serverError = '';
 
         try {
-          const verifyRes = await fetch('/api/verifyPayment', {
+          const verifyRes = await fetch(apiUrl('/api/verifyPayment'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({
@@ -196,7 +197,7 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
 
     try {
       const targetSlug = storeSlug || settings.storeSlug || canonicalStoreId;
-      const callbackUrl = `${window.location.origin}/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(order.id)}&pay_callback=1`;
+      const callbackUrl = publicWebUrl(`/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(order.id)}&pay_callback=1`);
 
       // Moyasar SDK requires Apple Pay label to strictly match ASCII characters only (/^[\x20-\x7E]+$/)
       const sanitizedStoreName = (settings.storeName || '')

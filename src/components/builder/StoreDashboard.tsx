@@ -87,12 +87,15 @@ import {
   ExternalLink,
   Share2,
   Smartphone,
-  FileSpreadsheet
+  FileSpreadsheet,
+  ChevronDown,
+  MoreHorizontal
 } from 'lucide-react';
 import { buildShareableStoreUrl } from '../../utils/urlRouter';
 import { generateAIOptimizedSEO, SAUDI_CITIES_GEO } from '../../utils/seoManager';
 import { buildMerchantCustomerUpdateMessage } from '../../utils/whatsappInvoice';
 import { isPlatformSuperOwner } from '../../utils/security';
+import { apiUrl } from '../../utils/apiUrl';
 import { CsvProductImportModal } from './CsvProductImportModal';
 import { exportProductsToCsv } from '../../utils/csvProductParser';
 
@@ -177,8 +180,37 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   const [isBackupRestoreModalOpen, setIsBackupRestoreModalOpen] = useState(false);
   const [isWhatsAppConnectOpen, setIsWhatsAppConnectOpen] = useState(false);
   const [isWhatsAppConnected, setIsWhatsAppConnected] = useState(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isToolsMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setIsToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsToolsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isToolsMenuOpen]);
   const [isRefunding, setIsRefunding] = useState(false);
   const [newOrderBanner, setNewOrderBanner] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+  const [driverPromptOrder, setDriverPromptOrder] = useState<Order | null>(null);
+  const [driverPhoneInput, setDriverPhoneInput] = useState('');
 
   // Check initial WhatsApp connection status
   useEffect(() => {
@@ -559,11 +591,9 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     setTimeout(() => setSyncMessage(null), 2500);
   };
 
-  const handleDispatchToDriver = async (order: Order) => {
-    const driverPhone = editableSettings.driverPhone || order.courierPhone || prompt('أدخل رقم جوال المندوب (مثال: 9665XXXXXXXX):');
-    if (!driverPhone) return;
-
+  const executeDispatchToDriver = async (order: Order, driverPhone: string) => {
     const cleanPhone = toWhatsAppNumber(driverPhone);
+    if (!cleanPhone) return;
     const origin = window.location.origin;
     const targetStore = storeSlug || storeId || '';
     const driverLink = `${origin}/?store=${encodeURIComponent(targetStore)}&driver=${encodeURIComponent(order.id)}`;
@@ -629,14 +659,21 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     }
   };
 
-  const handleRefundOrder = async (order: Order) => {
-    if (!window.confirm(`هل أنت متأكد من رغبتك في استرجاع مبلغ ${order.grandTotal} ${editableSettings.currency} للطلب #${order.id} عبر بوابة الدفع الإلكتروني؟`)) {
+  const handleDispatchToDriver = async (order: Order) => {
+    const existingPhone = editableSettings.driverPhone || order.courierPhone;
+    if (!existingPhone) {
+      setDriverPhoneInput('');
+      setDriverPromptOrder(order);
       return;
     }
+    await executeDispatchToDriver(order, existingPhone);
+  };
+
+  const executeRefundOrder = async (order: Order) => {
     setIsRefunding(true);
     try {
       const token = await AuthService.getIdToken();
-      const res = await fetch('/api/refundOrder', {
+      const res = await fetch(apiUrl('/api/refundOrder'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -651,7 +688,8 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(`فشل الاسترجاع: ${data.error || 'حدث خطأ أثناء معالجة الاسترجاع'}`);
+        setSyncMessage(`❌ فشل الاسترجاع: ${data.error || 'حدث خطأ أثناء معالجة الاسترجاع'}`);
+        setTimeout(() => setSyncMessage(null), 4000);
         return;
       }
       const updated = orders.map((o) => (o.id === order.id ? {
@@ -671,12 +709,24 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           returnedAt: new Date().toISOString(),
         });
       }
-      alert('تم استرجاع المبلغ بنجاح عبر بوابة الدفع الإلكتروني وتحديث حالة الطلب إلى مسترد.');
+      setSyncMessage('✅ تم استرجاع المبلغ بنجاح عبر بوابة الدفع الإلكتروني وتحديث حالة الطلب إلى مسترد.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } catch (err: any) {
-      alert(`فشل الاسترجاع: ${err?.message || 'خطأ في الاتصال بالسيرفر'}`);
+      setSyncMessage(`❌ فشل الاسترجاع: ${err?.message || 'خطأ في الاتصال بالسيرفر'}`);
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsRefunding(false);
     }
+  };
+
+  const handleRefundOrder = (order: Order) => {
+    setConfirmDialog({
+      title: `تأكيد استرجاع المبلغ للطلب #${order.id}`,
+      message: `هل أنت متأكد من رغبتك في استرجاع مبلغ ${order.grandTotal} ${editableSettings.currency} للطلب #${order.id} عبر بوابة الدفع الإلكتروني؟`,
+      confirmLabel: 'تأكيد الاسترجاع',
+      destructive: true,
+      onConfirm: () => executeRefundOrder(order),
+    });
   };
 
   const handleExportOrdersCSV = () => {
@@ -748,11 +798,17 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   };
 
   const handleDeleteProduct = (id: string) => {
-    if (confirm('هل أنت متأكد من حذف هذا المنتج من متجرك؟')) {
-      onUpdateProducts(products.filter((p) => p.id !== id));
-      setSyncMessage('🗑️ تم حذف المنتج بنجاح');
-      setTimeout(() => setSyncMessage(null), 2500);
-    }
+    setConfirmDialog({
+      title: 'حذف المنتج',
+      message: 'هل أنت متأكد من حذف هذا المنتج من متجرك؟',
+      confirmLabel: 'حذف المنتج',
+      destructive: true,
+      onConfirm: () => {
+        onUpdateProducts(products.filter((p) => p.id !== id));
+        setSyncMessage('🗑️ تم حذف المنتج بنجاح');
+        setTimeout(() => setSyncMessage(null), 2500);
+      },
+    });
   };
 
   const handleToggleProductStock = (id: string) => {
@@ -1005,47 +1061,25 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             </div>
           </div>
 
-          {/* Compact Store URL Bar */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-mono max-w-full sm:max-w-md overflow-x-auto" dir="ltr">
+          {/* Compact Store URL Pill */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-mono max-w-full sm:max-w-md overflow-hidden transition-colors cursor-pointer"
+              dir="ltr"
+              title="اضغط لنسخ رابط المتجر"
+            >
               <Link2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span className="text-stone-700 font-semibold truncate">{storeUrl}</span>
-            </div>
-
-            <button
-              onClick={handleCopyLink}
-              className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="نسخ رابط المتجر"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? 'تم النسخ' : 'نسخ'}</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setSettingsSection('advanced');
-                setActiveTab('settings');
-              }}
-              className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-blue-200"
-              title="تخصيص الرابط أو ربط دومين خاص"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>الدومين والرابط</span>
             </button>
           </div>
         </div>
 
-        {/* Action Buttons */}
+        {/* Focused Primary Actions + Secondary Tools Menu */}
         <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end shrink-0">
           <button
-            onClick={handleOpenAddProduct}
-            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 bg-[#0F172A] hover:bg-stone-800 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs transition-transform active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-[#86EFAC]" />
-            <span>إضافة منتج</span>
-          </button>
-
-          <button
+            type="button"
             onClick={onViewStorefront}
             className="flex-1 sm:flex-initial justify-center px-4 py-2.5 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs transition-transform active:scale-95 cursor-pointer"
             style={{ backgroundColor: brand.accentColor }}
@@ -1055,44 +1089,162 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           </button>
 
           <button
-            onClick={onOpenBrandStudio}
-            className="px-3.5 py-2.5 bg-white hover:bg-stone-50 text-stone-700 font-bold rounded-xl text-xs border transition-colors flex items-center gap-1.5 cursor-pointer"
-            style={{ borderColor: brand.neutralColor }}
+            type="button"
+            onClick={handleCopyLink}
+            className={`flex-1 sm:flex-initial justify-center px-4 py-2.5 font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer ${
+              copiedLink
+                ? 'bg-emerald-600 text-white'
+                : 'bg-[#0F172A] hover:bg-stone-800 text-white'
+            }`}
           >
-            <Palette className="w-4 h-4" style={{ color: brand.accentColor }} />
-            <span>الهوية</span>
+            {copiedLink ? <Check className="w-4 h-4 text-emerald-200" /> : <Share2 className="w-4 h-4 text-[#86EFAC]" />}
+            <span>{copiedLink ? 'تم نسخ الرابط' : 'مشاركة رابط المتجر'}</span>
           </button>
 
-          {onOpenCaptainPortal && (
+          {/* Secondary / Utility Tools Dropdown */}
+          <div className="relative" ref={toolsMenuRef}>
             <button
-              onClick={onOpenCaptainPortal}
-              className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs border border-emerald-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="بوابة تسجيل ودخول كباتن التوصيل"
+              type="button"
+              onClick={() => setIsToolsMenuOpen((prev) => !prev)}
+              aria-expanded={isToolsMenuOpen}
+              aria-haspopup="menu"
+              className="px-3.5 py-2.5 bg-white hover:bg-stone-50 text-stone-700 font-bold rounded-xl text-xs sm:text-sm border transition-colors flex items-center gap-1.5 cursor-pointer"
+              style={{ borderColor: brand.neutralColor }}
             >
-              <Truck className="w-4 h-4 text-emerald-600" />
-              <span>الكباتن</span>
+              <MoreHorizontal className="w-4 h-4 text-stone-500" />
+              <span>أدوات</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-stone-400 transition-transform ${isToolsMenuOpen ? 'rotate-180' : ''}`} />
             </button>
-          )}
 
-          {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
-            <button
-              onClick={onOpenPlatformOwnerPortal}
-              className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold rounded-xl text-xs border border-amber-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="لوحة تحكم مالك المنصة"
-            >
-              <ShieldCheck className="w-4 h-4 text-amber-600" />
-              <span>المالك</span>
-            </button>
-          )}
+            {isToolsMenuOpen && (
+              <div
+                role="menu"
+                className="absolute end-0 mt-2 w-60 bg-white rounded-2xl border border-stone-200 shadow-xl py-1.5 z-40 animate-in fade-in zoom-in-95 duration-150"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    handleOpenAddProduct();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-800 hover:bg-stone-50 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>إضافة منتج جديد</span>
+                </button>
 
-          <button
-            onClick={onOpenNewStoreWizard}
-            className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-xs flex items-center gap-1 transition-colors cursor-pointer"
-            title="إنشاء متجر جديد"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">متجر جديد</span>
-          </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    onOpenBrandStudio();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-800 hover:bg-stone-50 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Palette className="w-4 h-4 shrink-0" style={{ color: brand.accentColor }} />
+                  <span>الهوية والمظهر</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    setSettingsSection('advanced');
+                    setActiveTab('settings');
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-800 hover:bg-stone-50 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4 text-[#2563EB] shrink-0" />
+                  <span>الدومين والرابط المخصص</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    setIsWhatsAppConnectOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-800 hover:bg-stone-50 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>ربط واتساب</span>
+                  </span>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isWhatsAppConnected ? 'bg-emerald-500' : 'bg-stone-300'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    setIsBackupRestoreModalOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-800 hover:bg-stone-50 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-stone-600 shrink-0" />
+                  <span>نسخ احتياطي واستعادة</span>
+                </button>
+
+                {(onOpenCaptainPortal || (isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal)) && (
+                  <div className="my-1 border-t border-stone-100" />
+                )}
+
+                {onOpenCaptainPortal && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onOpenCaptainPortal();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>بوابة الكباتن</span>
+                  </button>
+                )}
+
+                {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onOpenPlatformOwnerPortal();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-amber-900 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>لوحة مالك المنصة</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-stone-100" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsToolsMenuOpen(false);
+                    onOpenNewStoreWizard();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-stone-700 hover:bg-stone-50 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-stone-500 shrink-0" />
+                  <span>إنشاء متجر جديد</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1229,11 +1381,17 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           onDownloadBackupJson={handleDownloadBackupJson}
           onOpenRestoreBackupModal={() => setIsBackupRestoreModalOpen(true)}
           onClearCatalog={() => {
-            if (confirm('هل أنت متأكد من رغبتك في حذف كافة المنتجات وتفريغ الكتالوج؟ لا يمكن التراجع عن هذا الإجراء.')) {
-              onUpdateProducts([]);
-              setSyncMessage('🗑️ تم تفريغ كتالوج المنتجات بنجاح');
-              setTimeout(() => setSyncMessage(null), 2500);
-            }
+            setConfirmDialog({
+              title: 'تفريغ كتالوج المنتجات',
+              message: 'هل أنت متأكد من رغبتك في حذف كافة المنتجات وتفريغ الكتالوج؟ لا يمكن التراجع عن هذا الإجراء.',
+              confirmLabel: 'تفريغ الكتالوج',
+              destructive: true,
+              onConfirm: () => {
+                onUpdateProducts([]);
+                setSyncMessage('🗑️ تم تفريغ كتالوج المنتجات بنجاح');
+                setTimeout(() => setSyncMessage(null), 2500);
+              },
+            });
           }}
           onOpenAddProduct={handleOpenAddProduct}
           onOpenEditProduct={handleOpenEditProduct}
@@ -1394,6 +1552,139 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         onConnectionChange={(connected) => setIsWhatsAppConnected(connected)}
       />
       </Suspense>
+
+      {/* IN-APP CONFIRMATION DIALOG (Replaces browser confirm() for Web & Capacitor) */}
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs">
+          <div
+            className="fixed inset-0"
+            onClick={() => setConfirmDialog(null)}
+            aria-hidden="true"
+          />
+          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-stone-200 p-6 space-y-4 z-10 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <h4 className="text-sm sm:text-base font-bold text-stone-900">
+                  {confirmDialog.title}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
+              {confirmDialog.message}
+            </p>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  void action();
+                }}
+                className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-bold cursor-pointer ${
+                  confirmDialog.destructive
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-stone-900 hover:bg-stone-800'
+                }`}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-APP DRIVER PHONE PROMPT MODAL (Replaces browser prompt() for Web & Capacitor) */}
+      {driverPromptOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/70 backdrop-blur-xs">
+          <div
+            className="fixed inset-0"
+            onClick={() => setDriverPromptOrder(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!driverPhoneInput.trim()) return;
+              const targetOrder = driverPromptOrder;
+              const phoneVal = driverPhoneInput.trim();
+              setDriverPromptOrder(null);
+              void executeDispatchToDriver(targetOrder, phoneVal);
+            }}
+            className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-stone-200 p-6 space-y-4 z-10 animate-in zoom-in-95 duration-200"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <Truck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-stone-900">
+                    إرسال المهمة للمندوب
+                  </h4>
+                  <p className="text-[11px] text-stone-500">طلب #{driverPromptOrder.id}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDriverPromptOrder(null)}
+                className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-stone-800">
+                رقم جوال المندوب (مع رمز الدولة)
+              </label>
+              <input
+                type="tel"
+                required
+                autoFocus
+                dir="ltr"
+                value={driverPhoneInput}
+                onChange={(e) => setDriverPhoneInput(e.target.value)}
+                placeholder="9665XXXXXXXX"
+                className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDriverPromptOrder(null)}
+                className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={!driverPhoneInput.trim()}
+                className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                إرسال المهمة
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
     </div>
   );

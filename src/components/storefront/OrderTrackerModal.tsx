@@ -147,6 +147,17 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
 
   const currentStepIdx = searchedOrder ? getStepIndex(searchedOrder.status) : 0;
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !showInvoiceModal && !showReturnModal && !showPayNowModal) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, showInvoiceModal, showReturnModal, showPayNowModal, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -175,8 +186,10 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
           </button>

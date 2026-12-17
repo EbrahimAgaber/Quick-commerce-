@@ -231,13 +231,18 @@ export function handleCors(
     return false;
   }
 
+  const CAPACITOR_NATIVE_ORIGINS = ['capacitor://localhost', 'https://localhost'];
+
   let finalOrigin = '*';
   if (allowedOriginEnv) {
     const allowedList = allowedOriginEnv.split(',').map((o) => o.trim().toLowerCase());
     if (!requestOrigin) {
       // Non-browser or same-origin request without Origin header
       finalOrigin = allowedList[0] || '*';
-    } else if (allowedList.includes(requestOrigin.toLowerCase())) {
+    } else if (
+      allowedList.includes(requestOrigin.toLowerCase()) ||
+      CAPACITOR_NATIVE_ORIGINS.includes(requestOrigin.toLowerCase())
+    ) {
       finalOrigin = requestOrigin;
     } else if (allowedList.includes('*')) {
       finalOrigin = '*';

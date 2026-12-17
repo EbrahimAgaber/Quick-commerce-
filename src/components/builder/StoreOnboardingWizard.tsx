@@ -35,8 +35,6 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
   onComplete,
   currentSettings,
 }) => {
-  if (!isOpen) return null;
-
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [stepError, setStepError] = useState<string | null>(null);
   const [generatingTagline, setGeneratingTagline] = useState(false);
@@ -166,6 +164,8 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
   const previewSlug = (customSlug.trim() || generateCleanStoreSlug(storeName.trim() || 'my-store'))
     .toLowerCase()
     .replace(/[^a-z0-9-_]/g, '');
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-stone-950/70 backdrop-blur-xs">

@@ -5,7 +5,7 @@ import {
   getProductUnitLabel, 
   getProductUnitMeta 
 } from '../../types/store';
-import { X, Check, ShoppingBag, MessageCircle, Sparkles, Share2, Flame } from 'lucide-react';
+import { X, Check, ShoppingBag, MessageCircle, Share2, Flame, Zap } from 'lucide-react';
 import { createWhatsAppUrl } from '../../utils/whatsappInvoice';
 import { buildShareableStoreUrl } from '../../utils/urlRouter';
 import { getZatcaComplianceType } from '../../utils/zatca';
@@ -19,6 +19,7 @@ interface ProductModalProps {
   settings: StoreSettings;
   onClose: () => void;
   onAddToCart: (product: Product, variant: string, quantity: number) => void;
+  onBuyNow?: (product: Product, variant: string, quantity: number) => void;
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({
@@ -27,9 +28,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   settings,
   onClose,
   onAddToCart,
+  onBuyNow,
 }) => {
-  if (!product) return null;
-
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
     accentColor: '#0077FF',
@@ -39,14 +39,17 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     textColor: '#0B253F',
   };
 
-  const unitLabel = getProductUnitLabel(product.unit, product.unitLabel);
-  const unitMeta = getProductUnitMeta(product.unit);
-  const isFractional = Boolean(unitMeta?.allowDecimal || ['kg', 'meter', 'liter', 'tola'].includes(product.unit || ''));
-  const step = product.quantityStep || (unitMeta?.defaultStep ?? (isFractional ? 0.5 : 1));
-  const minQty = product.minQuantity || (unitMeta?.defaultMin ?? (isFractional ? 0.5 : 1));
+  const unitLabel = product ? getProductUnitLabel(product.unit, product.unitLabel) : '';
+  const unitMeta = product ? getProductUnitMeta(product.unit) : undefined;
+  const isFractional = Boolean(
+    product &&
+      (unitMeta?.allowDecimal || ['kg', 'meter', 'liter', 'tola'].includes(product.unit || ''))
+  );
+  const step = product?.quantityStep || (unitMeta?.defaultStep ?? (isFractional ? 0.5 : 1));
+  const minQty = product?.minQuantity || (unitMeta?.defaultMin ?? (isFractional ? 0.5 : 1));
 
-  const [selectedImage, setSelectedImage] = useState<string>(product.imageUrl);
-  const realVariants = (product.variants || []).filter((v) => v && v !== 'الخيار الافتراضي');
+  const [selectedImage, setSelectedImage] = useState<string>(product?.imageUrl || '');
+  const realVariants = (product?.variants || []).filter((v) => v && v !== 'الخيار الافتراضي');
   const [selectedVariant, setSelectedVariant] = useState<string>(
     realVariants.length > 0 ? realVariants[0] : ''
   );
@@ -57,6 +60,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   // Sync state if product changes
   useEffect(() => {
+    if (!product) return;
     const realVars = (product.variants || []).filter((v) => v && v !== 'الخيار الافتراضي');
     const uMeta = getProductUnitMeta(product.unit);
     const isFrac = Boolean(uMeta?.allowDecimal || ['kg', 'meter', 'liter', 'tola'].includes(product.unit || ''));
@@ -71,12 +75,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   // Close on Escape key
   useEffect(() => {
+    if (!product) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [product, onClose]);
+
+  if (!product) return null;
 
   const hasDiscount = Boolean(
     typeof product.salePrice === 'number' &&
@@ -123,12 +130,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const handleAdd = () => {
     if (isOutOfStock) return;
     const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
-    onAddToCart(product, selectedVariant, finalQty);
     setIsSuccess(true);
-    setTimeout(() => {
-      setIsSuccess(false);
-      onClose();
-    }, 700);
+    onAddToCart(product, selectedVariant, finalQty);
+  };
+
+  const handleBuyNowClick = () => {
+    if (isOutOfStock || !onBuyNow) return;
+    const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
+    onBuyNow(product, selectedVariant, finalQty);
   };
 
   const handleAskOnWhatsApp = () => {
@@ -165,7 +174,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* Modal / Bottom Sheet Container */}
-      <div className="relative w-full sm:max-w-3xl bg-white rounded-t-[28px] sm:rounded-3xl shadow-2xl overflow-hidden z-10 border-t sm:border border-stone-200 flex flex-col max-h-[92vh] sm:max-h-[88vh] animate-in slide-in-from-top-4 sm:zoom-in-95 duration-200">
+      <div className="relative w-full sm:max-w-3xl bg-white rounded-t-[28px] sm:rounded-3xl shadow-2xl overflow-hidden z-10 border-t sm:border border-stone-200 flex flex-col max-h-[92vh] sm:max-h-[88vh] animate-in slide-in-from-bottom-5 sm:zoom-in-95 duration-200">
         {/* Mobile Drag Indicator Handle */}
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white cursor-grab">
           <div className="w-10 h-1 bg-stone-300 rounded-full" />
@@ -401,11 +410,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                         key={preset}
                         type="button"
                         onClick={() => handleSetQuickQuantity(preset)}
-                        className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer active:scale-95 ${
+                        className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer active:scale-95 ${
                           isSelected
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                            ? 'text-white shadow-2xs'
                             : 'bg-white text-stone-700 hover:bg-stone-50 border-stone-200'
                         }`}
+                        style={
+                          isSelected
+                            ? { backgroundColor: brand.accentColor, borderColor: brand.accentColor }
+                            : undefined
+                        }
                       >
                         {preset === 0.5 ? '½' : preset} {unitLabel || 'حبة'}
                       </button>
@@ -419,34 +433,71 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
         {/* Sticky Thumb-Zone Bottom Purchase Bar */}
         <div className="sticky bottom-0 bg-white border-t border-stone-200 p-3 sm:p-4 pb-safe space-y-2 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
-          <button
-            type="button"
-            onClick={handleAdd}
-            disabled={isOutOfStock}
-            className={`w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-98 text-white cursor-pointer ${
-              isOutOfStock ? 'bg-stone-300 text-stone-500 cursor-not-allowed' : ''
-            }`}
-            style={{
-              backgroundColor: isSuccess ? '#059669' : !isOutOfStock ? brand.primaryColor : '#D1D5DB',
-            }}
-          >
-            {isSuccess ? (
-              <>
-                <Check className="w-5 h-5 text-white" />
-                <span>تمت الإضافة للسلة بنجاح!</span>
-              </>
-            ) : !isOutOfStock ? (
-              <>
-                <ShoppingBag className="w-4.5 h-4.5" style={{ color: brand.highlightColor || '#A5F3B6' }} />
+          {!isOutOfStock && onBuyNow ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleBuyNowClick}
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-98 text-white cursor-pointer hover:opacity-95"
+                style={{ backgroundColor: brand.accentColor }}
+              >
+                <Zap className="w-4 h-4 shrink-0" />
                 <span>
-                  إضافة للسلة · {calculatedLineTotal.toLocaleString('en-US')} {settings.currency}
-                  {unitLabel ? ` (${quantity} ${unitLabel})` : ''}
+                  اطلب الآن · {calculatedLineTotal.toLocaleString('en-US')} {settings.currency}
                 </span>
-              </>
-            ) : (
-              <span>نفدت الكمية حالياً</span>
-            )}
-          </button>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAdd}
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-98 text-white cursor-pointer hover:opacity-95"
+                style={{ backgroundColor: isSuccess ? '#059669' : brand.primaryColor }}
+              >
+                {isSuccess ? (
+                  <>
+                    <Check className="w-4.5 h-4.5 text-white" />
+                    <span>تمت الإضافة للسلة!</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="w-4.5 h-4.5" style={{ color: brand.highlightColor || '#A5F3B6' }} />
+                    <span>
+                      أضف للسلة{unitLabel ? ` (${quantity} ${unitLabel})` : ''}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAdd}
+              disabled={isOutOfStock}
+              className={`w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-98 text-white cursor-pointer ${
+                isOutOfStock ? 'bg-stone-300 text-stone-500 cursor-not-allowed' : ''
+              }`}
+              style={{
+                backgroundColor: isSuccess ? '#059669' : !isOutOfStock ? brand.primaryColor : '#D1D5DB',
+              }}
+            >
+              {isSuccess ? (
+                <>
+                  <Check className="w-5 h-5 text-white" />
+                  <span>تمت الإضافة للسلة بنجاح!</span>
+                </>
+              ) : !isOutOfStock ? (
+                <>
+                  <ShoppingBag className="w-4.5 h-4.5" style={{ color: brand.highlightColor || '#A5F3B6' }} />
+                  <span>
+                    إضافة للسلة · {calculatedLineTotal.toLocaleString('en-US')} {settings.currency}
+                    {unitLabel ? ` (${quantity} ${unitLabel})` : ''}
+                  </span>
+                </>
+              ) : (
+                <span>نفدت الكمية حالياً</span>
+              )}
+            </button>
+          )}
 
           {/* Quick WhatsApp Inquiry */}
           {settings.whatsappNumber && (

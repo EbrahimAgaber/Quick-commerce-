@@ -1,3 +1,5 @@
+import { publicWebUrl } from './apiUrl';
+
 /**
  * URL Router & Arabic Transliteration Helper
  * Supports both clean URLs (`/s/<slug>`) and query strings (`/?store=<slug>&product=<id>`),
@@ -166,7 +168,7 @@ export function buildShareableStoreUrl(storeSlug: string, productId?: string, cu
     return `https://${cleanDomain}/`;
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = publicWebUrl();
   if (productParam) {
     return `${origin}/?store=${cleanSlug}&${productParam}`;
   }

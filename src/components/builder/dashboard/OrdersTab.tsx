@@ -15,6 +15,7 @@ import {
   Clock,
   X,
   Store,
+  ArrowLeft,
 } from 'lucide-react';
 import type { Order, OrderStatus, StoreSettings, OrderItem } from '../../../types/store';
 import type { PrintDocumentFormat } from '../../storefront/InvoiceModal';
@@ -89,6 +90,52 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     if (status === 'Out for Delivery') return 'bg-blue-50 text-blue-800 border-blue-300';
     if (status === 'Cancelled' || status === 'Payment Failed') return 'bg-rose-50 text-rose-800 border-rose-300';
     return 'bg-stone-100 text-stone-800 border-stone-300';
+  };
+
+  const getNextStatusAction = (
+    ord: Order
+  ): { nextStatus: OrderStatus; label: string; toneClass: string } | null => {
+    switch (ord.status) {
+      case 'Pending Payment':
+        return {
+          nextStatus: 'Paid',
+          label: 'اعتماد الدفع',
+          toneClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+        };
+      case 'Received':
+      case 'Paid':
+        return {
+          nextStatus: 'In Progress',
+          label: 'بدء التجهيز',
+          toneClass: 'bg-amber-500 hover:bg-amber-600 text-white',
+        };
+      case 'In Progress':
+        return ord.deliveryType === 'pickup'
+          ? {
+              nextStatus: 'Delivered',
+              label: 'تأكيد الاستلام',
+              toneClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+            }
+          : {
+              nextStatus: 'Out for Delivery',
+              label: 'إرسال للتوصيل',
+              toneClass: 'bg-blue-600 hover:bg-blue-700 text-white',
+            };
+      case 'Out for Delivery':
+        return {
+          nextStatus: 'Delivered',
+          label: 'تأكيد التسليم',
+          toneClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+        };
+      case 'Return Requested':
+        return {
+          nextStatus: 'Returned',
+          label: 'تأكيد الإرجاع',
+          toneClass: 'bg-purple-600 hover:bg-purple-700 text-white',
+        };
+      default:
+        return null;
+    }
   };
 
   // Deduplicate orders by ID defensively
@@ -319,32 +366,43 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs font-bold">
             {(
               [
-                { id: 'ALL', label: `الكل (${dedupedOrders.length})` },
-                { id: 'Pending Payment', label: `بانتظار الدفع (${dedupedOrders.filter((o) => o.status === 'Pending Payment').length})` },
-                { id: 'Paid', label: `مدفوع (${dedupedOrders.filter((o) => o.status === 'Paid').length})` },
-                { id: 'Received', label: 'تم الاستلام' },
-                { id: 'In Progress', label: 'قيد التجهيز' },
-                { id: 'Out for Delivery', label: 'جاري التوصيل' },
-                { id: 'Delivered', label: `مكتمل (${dedupedOrders.filter((o) => o.status === 'Delivered').length})` },
-                { id: 'Return Requested', label: `طلبات استرجاع (${dedupedOrders.filter((o) => o.status === 'Return Requested').length})` },
-                { id: 'Returned', label: `مرتجع / مسترد (${dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded' || o.status === 'Partially Refunded').length})` },
-                { id: 'Payment Failed', label: 'فشل الدفع' },
-                { id: 'Cancelled', label: 'ملغي' },
+                { id: 'ALL', label: 'الكل', count: dedupedOrders.length, alwaysShow: true },
+                { id: 'Pending Payment', label: 'بانتظار الدفع', count: dedupedOrders.filter((o) => o.status === 'Pending Payment').length, alwaysShow: false },
+                { id: 'Received', label: 'تم الاستلام', count: dedupedOrders.filter((o) => o.status === 'Received').length, alwaysShow: true },
+                { id: 'Paid', label: 'مدفوع', count: dedupedOrders.filter((o) => o.status === 'Paid').length, alwaysShow: false },
+                { id: 'In Progress', label: 'قيد التجهيز', count: dedupedOrders.filter((o) => o.status === 'In Progress').length, alwaysShow: true },
+                { id: 'Out for Delivery', label: 'جاري التوصيل', count: dedupedOrders.filter((o) => o.status === 'Out for Delivery').length, alwaysShow: true },
+                { id: 'Delivered', label: 'مكتمل', count: dedupedOrders.filter((o) => o.status === 'Delivered').length, alwaysShow: true },
+                { id: 'Return Requested', label: 'طلبات استرجاع', count: dedupedOrders.filter((o) => o.status === 'Return Requested').length, alwaysShow: false },
+                { id: 'Returned', label: 'مرتجع / مسترد', count: dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded' || o.status === 'Partially Refunded').length, alwaysShow: false },
+                { id: 'Payment Failed', label: 'فشل الدفع', count: dedupedOrders.filter((o) => o.status === 'Payment Failed').length, alwaysShow: false },
+                { id: 'Cancelled', label: 'ملغي', count: dedupedOrders.filter((o) => o.status === 'Cancelled').length, alwaysShow: false },
               ] as const
-            ).map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setOrderStatusFilter(st.id)}
-                className={`px-3 py-1.5 rounded-xl transition-colors whitespace-nowrap cursor-pointer ${
-                  orderStatusFilter === st.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
+            )
+              .filter((st) => st.alwaysShow || st.count > 0 || orderStatusFilter === st.id)
+              .map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setOrderStatusFilter(st.id)}
+                  className={`px-3 py-1.5 rounded-xl transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
+                    orderStatusFilter === st.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                  }`}
+                >
+                  <span>{st.label}</span>
+                  <span
+                    className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${
+                      orderStatusFilter === st.id
+                        ? 'bg-white/15 text-white'
+                        : 'bg-white text-slate-500'
+                    }`}
+                  >
+                    {st.count}
+                  </span>
+                </button>
+              ))}
           </div>
 
           <div className="relative w-full md:w-64 shrink-0">
@@ -506,6 +564,20 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   />
                 </div>
 
+                {(() => {
+                  const nextAction = getNextStatusAction(ord);
+                  return nextAction ? (
+                    <button
+                      type="button"
+                      onClick={() => onOrderStatusChange(ord.id, nextAction.nextStatus)}
+                      className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer ${nextAction.toneClass}`}
+                    >
+                      <span>{nextAction.label}</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                  ) : null;
+                })()}
+
                 <div className="flex items-center gap-1.5 pt-1">
                   <button
                     type="button"
@@ -666,25 +738,40 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       )}
                     </td>
                     <td className="px-4 py-3.5">
-                      <select
-                        value={ord.status}
-                        onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
-                        aria-label={`حالة الطلب ${ord.id}`}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
-                      >
-                        <option value="Pending Payment">بانتظار الدفع</option>
-                        <option value="Received">تم الاستلام</option>
-                        <option value="Paid">مدفوع</option>
-                        <option value="In Progress">قيد التجهيز</option>
-                        <option value="Out for Delivery">جاري التوصيل</option>
-                        <option value="Delivered">تم التوصيل</option>
-                        <option value="Return Requested">طلب استرجاع</option>
-                        <option value="Returned">تم الإرجاع</option>
-                        <option value="Partially Refunded">استرداد جزئي</option>
-                        <option value="Refunded">مسترد بالكامل</option>
-                        <option value="Payment Failed">فشل الدفع</option>
-                        <option value="Cancelled">ملغي</option>
-                      </select>
+                      <div className="flex flex-col items-start gap-1.5">
+                        <select
+                          value={ord.status}
+                          onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
+                          aria-label={`حالة الطلب ${ord.id}`}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
+                        >
+                          <option value="Pending Payment">بانتظار الدفع</option>
+                          <option value="Received">تم الاستلام</option>
+                          <option value="Paid">مدفوع</option>
+                          <option value="In Progress">قيد التجهيز</option>
+                          <option value="Out for Delivery">جاري التوصيل</option>
+                          <option value="Delivered">تم التوصيل</option>
+                          <option value="Return Requested">طلب استرجاع</option>
+                          <option value="Returned">تم الإرجاع</option>
+                          <option value="Partially Refunded">استرداد جزئي</option>
+                          <option value="Refunded">مسترد بالكامل</option>
+                          <option value="Payment Failed">فشل الدفع</option>
+                          <option value="Cancelled">ملغي</option>
+                        </select>
+                        {(() => {
+                          const nextAction = getNextStatusAction(ord);
+                          return nextAction ? (
+                            <button
+                              type="button"
+                              onClick={() => onOrderStatusChange(ord.id, nextAction.nextStatus)}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer whitespace-nowrap ${nextAction.toneClass}`}
+                            >
+                              <span>{nextAction.label}</span>
+                              <ArrowLeft className="w-3 h-3" />
+                            </button>
+                          ) : null;
+                        })()}
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 min-w-[170px]">
                       <input

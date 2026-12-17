@@ -38,6 +38,33 @@ export const Footer: React.FC<FooterProps> = ({
 
   const cleanInstagram = (settings.instagramHandle || '').trim().replace(/^@/, '');
   const cleanTiktok = (settings.tiktokHandle || '').trim().replace(/^@/, '');
+  const configuredVatNumber = (settings.vatNumber || '').trim();
+  const hasRegisteredBusinessId = Boolean(
+    settings.commercialRegister?.trim() || settings.freelanceCertificate?.trim()
+  );
+
+  const configuredMethods = Array.isArray(settings.paymentMethods) ? settings.paymentMethods : [];
+  const hasOnlineCards =
+    settings.enableOnlinePayments !== false &&
+    configuredMethods.some(
+      (m) =>
+        m.includes('مدى') ||
+        m.includes('بطاق') ||
+        m.includes('فيزا') ||
+        m.includes('Apple') ||
+        m.toLowerCase().includes('card')
+    );
+  const hasBankMethod = configuredMethods.some(
+    (m) => m.includes('بنكي') || m.includes('تحويل') || m.toLowerCase().includes('bank')
+  );
+  const hasCodMethod = configuredMethods.some(
+    (m) => m.includes('الاستلام') || m.toLowerCase().includes('cod') || m.toLowerCase().includes('cash')
+  );
+  const paymentBadges: string[] = [
+    ...(hasOnlineCards ? ['مدى mada', 'Apple Pay', 'VISA', 'Mastercard'] : []),
+    ...(hasBankMethod ? ['تحويل بنكي'] : []),
+    ...(hasCodMethod ? ['الدفع عند الاستلام'] : []),
+  ];
 
   return (
     <footer
@@ -267,31 +294,35 @@ export const Footer: React.FC<FooterProps> = ({
                   <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span>منشأة غير مسجلة في ضريبة القيمة المضافة</span>
                 </div>
-              ) : (
+              ) : configuredVatNumber ? (
                 <div className="flex flex-wrap items-center gap-1.5 bg-white/10 border border-white/10 px-2.5 py-1.5 rounded-xl">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>الرقم الضريبي: <strong className="font-mono">{settings.vatNumber || '300000000000003'}</strong></span>
+                  <span>الرقم الضريبي: <strong className="font-mono">{configuredVatNumber}</strong></span>
                   <span className="text-emerald-300 text-[10px]">(شامل ضريبة القيمة المضافة 15%)</span>
                 </div>
+              ) : null}
+              {hasRegisteredBusinessId && (
+                <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span>موثق بالمركز السعودي للأعمال (SBC)</span>
+                </div>
               )}
-              <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                <span>موثق بالمركز السعودي للأعمال (SBC)</span>
-              </div>
             </div>
 
             {/* Payment Trust Badges */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-slate-400 me-1">طرق الدفع المعتمدة:</span>
-              {['مدى mada', 'Apple Pay', 'VISA', 'Mastercard'].map((method) => (
-                <span
-                  key={method}
-                  className="bg-white/10 border border-white/10 px-2.5 py-1 rounded-lg text-[10px] font-bold text-white tracking-wide"
-                >
-                  {method}
-                </span>
-              ))}
-            </div>
+            {paymentBadges.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-slate-400 me-1">طرق الدفع المعتمدة:</span>
+                {paymentBadges.map((method) => (
+                  <span
+                    key={method}
+                    className="bg-white/10 border border-white/10 px-2.5 py-1 rounded-lg text-[10px] font-bold text-white tracking-wide"
+                  >
+                    {method}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

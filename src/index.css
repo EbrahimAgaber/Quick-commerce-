@@ -57,13 +57,48 @@
   background: rgba(148, 163, 184, 0.6);
 }
 
-/* Mobile Ergonomics & Safe Area Utilities */
+/* Mobile Ergonomics & Safe Area Variables + Utilities (Capacitor / iOS / Android) */
+:root {
+  --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
+  --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+}
+
 @utility pb-safe {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  padding-bottom: max(1rem, var(--safe-area-inset-bottom));
 }
 
 @utility pt-safe {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-top: max(0.5rem, var(--safe-area-inset-top));
+}
+
+@utility pl-safe {
+  padding-left: var(--safe-area-inset-left);
+}
+
+@utility pr-safe {
+  padding-right: var(--safe-area-inset-right);
+}
+
+@utility px-safe {
+  padding-left: var(--safe-area-inset-left);
+  padding-right: var(--safe-area-inset-right);
+}
+
+@utility p-safe {
+  padding-top: var(--safe-area-inset-top);
+  padding-right: var(--safe-area-inset-right);
+  padding-bottom: var(--safe-area-inset-bottom);
+  padding-left: var(--safe-area-inset-left);
+}
+
+/* Native Capacitor app body ergonomics (only active when running inside native shell) */
+html.capacitor-native body {
+  overscroll-behavior-y: none;
+  padding-top: var(--safe-area-inset-top);
+  padding-left: var(--safe-area-inset-left);
+  padding-right: var(--safe-area-inset-right);
 }
 
 @utility scrollbar-none {
@@ -122,6 +157,10 @@
 
 @utility slide-in-from-top-4 {
   --tw-enter-translate-y: -1rem;
+}
+
+@utility slide-in-from-bottom-5 {
+  --tw-enter-translate-y: 1.25rem;
 }
 
 /* Accessibility: Strictly respect reduced-motion preference */

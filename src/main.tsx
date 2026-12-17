@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { initVersionWatcher } from './utils/versionWatcher.ts';
+import { initCapacitorApp, isNativePlatform } from './utils/capacitor.ts';
 import './index.css';
 
 // Global Google Maps Platform quota and authFailure listener
@@ -19,8 +20,13 @@ if (typeof window !== 'undefined') {
   };
 }
 
-// Initialize automatic deployment update watcher and chunk self-healing
-initVersionWatcher();
+// Initialize automatic deployment update watcher and chunk self-healing (web only)
+if (!isNativePlatform()) {
+  initVersionWatcher();
+}
+
+// Initialize native Capacitor plugins when running inside Android/iOS shell
+void initCapacitorApp();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

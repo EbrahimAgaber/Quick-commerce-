@@ -1,3 +1,5 @@
+import { apiUrl } from './apiUrl';
+
 /**
  * Client-side Image Compression & Server Upload Utility
  * Resizes and compresses device/camera photos and brand logos to lightweight WebP/PNG data URLs
@@ -114,7 +116,7 @@ export async function uploadImageToServer(
 
   if (typeof fetch === 'function') {
     try {
-      const response = await fetch('/api/upload/image', {
+      const response = await fetch(apiUrl('/api/upload/image'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

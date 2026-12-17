@@ -8,6 +8,7 @@ import {
 } from './storeStorage';
 import { db, auth, isFirebaseConfigured } from './firebase';
 import { generateCleanStoreSlug } from '../utils/urlRouter';
+import { apiUrl } from '../utils/apiUrl';
 import { normalizeArabicDigits, toWhatsAppNumber } from '../utils/digits';
 import { generateOrderId, getOrderDeliveryPin, generateDeliveryPin } from '../utils/whatsappInvoice';
 import { NotificationHub } from './notificationService';
@@ -443,7 +444,7 @@ export class StoreManager {
       }
       lastSyncedServerPayloadHash = serializedBody;
 
-      const res = await fetch('/api/store/save', {
+      const res = await fetch(apiUrl('/api/store/save'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -478,7 +479,7 @@ export class StoreManager {
     }
     try {
       const queryParam = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
-      const res = await fetch(`/api/store/data${queryParam}`, {
+      const res = await fetch(apiUrl(`/api/store/data${queryParam}`), {
         method: 'GET',
         headers: { Accept: 'application/json' },
       });
@@ -632,7 +633,7 @@ export class StoreManager {
     // Try server-side restore endpoint first so Base64 images are converted to /uploads/ files
     if (typeof fetch === 'function' && typeof window !== 'undefined') {
       try {
-        const res = await fetch('/api/store/backup/restore', {
+        const res = await fetch(apiUrl('/api/store/backup/restore'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1589,7 +1590,7 @@ export class StoreManager {
 
     if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location?.origin) {
       try {
-        const url = `${window.location.origin}/api/tracking?orderId=${encodeURIComponent(cleanId)}`;
+        const url = apiUrl(`/api/tracking?orderId=${encodeURIComponent(cleanId)}`);
         const res = await fetch(url);
         if (res.ok) {
           const json = await res.json();
@@ -1709,7 +1710,7 @@ export class StoreManager {
           } catch {}
         }
 
-        const endpoint = `${window.location.origin}/api/updateOrderStatus`;
+        const endpoint = apiUrl('/api/updateOrderStatus');
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -1822,7 +1823,7 @@ export class StoreManager {
 
     if (!isNodeTestEnv && typeof fetch === 'function' && typeof window !== 'undefined' && window.location?.origin && params.storeId !== 'store_aurora_01') {
       try {
-        const endpoint = `${window.location.origin}/api/updateOrderStatus`;
+        const endpoint = apiUrl('/api/updateOrderStatus');
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1973,7 +1974,7 @@ export class StoreManager {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 4000); // 4s timeout for responsive fallback
 
-        const res = await fetch('/api/createOrder', {
+        const res = await fetch(apiUrl('/api/createOrder'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

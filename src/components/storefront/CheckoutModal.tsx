@@ -45,6 +45,7 @@ import { PaylinkPaymentModal } from './PaylinkPaymentModal';
 import { LocationPickerModal } from './LocationPickerModal';
 import { TurnstileWidget } from '../common/TurnstileWidget';
 import { isSameSaudiCity, evaluateDeliveryZoneEligibility } from '../../utils/cityUtils';
+import { apiUrl } from '../../utils/apiUrl';
 
 function isConfiguredBankIban(iban?: string): boolean {
   const clean = (iban || '').replace(/\s+/g, '').trim().toUpperCase();
@@ -252,11 +253,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pendingPaylinkOrder, setPendingPaylinkOrder] = useState<Order | null>(null);
   const [showPaylinkModal, setShowPaylinkModal] = useState(false);
 
-  // Saudi National Address (SPL) State
+  // Saudi National Address (SPL) & Collapsible Advanced Location State
   const [splShortCode, setSplShortCode] = useState('');
   const [isLookingUpSpl, setIsLookingUpSpl] = useState(false);
   const [splSuccessMsg, setSplSuccessMsg] = useState('');
   const [splErrorMsg, setSplErrorMsg] = useState('');
+  const [showAdvancedLocation, setShowAdvancedLocation] = useState(false);
 
   // Saudi Personal Data Protection Law (PDPL / SDAIA) Consent
   const [isPdplConsentAccepted, setIsPdplConsentAccepted] = useState(true);
@@ -287,10 +289,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return true;
   });
 
-  // Ensure selected paymentMethod stays within availablePaymentMethods
+  // Ensure selected paymentMethod stays within availablePaymentMethods (preferring COD or first enabled method)
   useEffect(() => {
     if (availablePaymentMethods.length > 0 && !availablePaymentMethods.includes(paymentMethod)) {
-      setPaymentMethod(availablePaymentMethods[0]);
+      const preferredCod = availablePaymentMethods.find(
+        (m) => m.includes('استلام') || m.toLowerCase().includes('cod')
+      );
+      setPaymentMethod(preferredCod || availablePaymentMethods[0]);
     }
   }, [availablePaymentMethods, paymentMethod]);
 
@@ -388,14 +393,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   }, [currentStep, isCodRestricted, paymentMethod, availablePaymentMethods]);
 
-  // Close on Escape
+  // Close on Escape (only when no nested modal is open)
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !showLocationPickerModal && !showMoyasarModal && !showPaylinkModal) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [isOpen, showLocationPickerModal, showMoyasarModal, showPaylinkModal, onClose]);
 
   // Pricing calculations
   const validItems = (items || []).filter((item) => item && item.product && typeof item.product === 'object' && item.product.id);
@@ -511,7 +519,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const isDefaultCityUntouched = (city === fallbackCity || city === DEFAULT_CITIES[0]) && !customCity.trim();
 
     try {
-      const res = await fetch(`/api/geo/nationalAddress?shortCode=${encodeURIComponent(cleaned)}`);
+      const res = await fetch(apiUrl(`/api/geo/nationalAddress?shortCode=${encodeURIComponent(cleaned)}`));
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
@@ -752,7 +760,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     <div className="fixed inset-0 z-50 flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 bg-stone-950/70 backdrop-blur-xs">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl shadow-2xl overflow-hidden z-10 border-t sm:border border-stone-200 flex flex-col max-h-[94vh] sm:max-h-[90vh] pb-safe animate-in slide-in-from-top-4 sm:zoom-in-95 duration-200">
+      <div className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-3xl shadow-2xl overflow-hidden z-10 border-t sm:border border-stone-200 flex flex-col max-h-[94vh] sm:max-h-[90vh] animate-in slide-in-from-bottom-5 sm:zoom-in-95 duration-200">
         {/* Mobile Drag Indicator Handle */}
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-stone-50 cursor-grab">
           <div className="w-10 h-1 bg-stone-300 rounded-full" />
@@ -770,8 +778,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-xl bg-stone-200/80 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl bg-stone-200/80 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -968,102 +977,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     )}
                   </div>
 
-                  {/* Saudi National Address (SPL) Quick Lookup */}
-                  <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>العنوان الوطني المختصر (SPL)</span>
-                      </span>
-                      <span className="text-[10px] text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full font-bold">
-                        تعبئة ذكية للمدينة والشارع
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        maxLength={8}
-                        value={splShortCode}
-                        onChange={(e) => setSplShortCode(e.target.value.toUpperCase())}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleLookupNationalAddress();
-                          }
-                        }}
-                        placeholder="مثال: RRRD2929 أو ALUL1885"
-                        className="flex-1 px-3 py-2 bg-white border border-emerald-200 rounded-xl text-stone-900 text-xs font-mono tracking-wider uppercase focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                        dir="ltr"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleLookupNationalAddress}
-                        disabled={isLookingUpSpl || !splShortCode.trim()}
-                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
-                      >
-                        {isLookingUpSpl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <span>تحقق</span>}
-                      </button>
-                    </div>
-                    {splSuccessMsg && (
-                      <p className="mt-1.5 text-[11px] text-emerald-700 flex items-center gap-1 font-bold">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{splSuccessMsg}</span>
-                      </p>
-                    )}
-                    {splErrorMsg && (
-                      <p className="mt-1.5 text-[11px] text-red-600 flex items-center gap-1 font-bold">
-                        <AlertCircle className="w-3.5 h-3.5" />
-                        <span>{splErrorMsg}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Detailed Address */}
+                  {/* Detailed Address (Primary Fast Input) */}
                   <div>
-                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
-                      <label className="block text-xs font-bold text-stone-800">
-                        الحي واسم الشارع أو تفاصيل العنوان <span className="text-red-500">*</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleGetLocation}
-                        disabled={isLocating}
-                        className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
-                      >
-                        <MapPin className="w-3.5 h-3.5 text-blue-600" />
-                        <span>{isLocating ? 'جاري التحديد...' : 'تحديد بموقعي الحالي (GPS)'}</span>
-                      </button>
-                    </div>
-
-                    {/* Prominent Delivery Map Pinning Card */}
-                    <div className="mb-2 p-3 bg-gradient-to-r from-blue-50/80 via-emerald-50/50 to-blue-50/80 border border-blue-200/80 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                          <Navigation className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-stone-900">
-                            {googleMapsUrl ? 'تم تحديد موقعك بدقة على الخريطة' : 'تحديد موقع التوصيل على الخريطة'}
-                          </p>
-                          <p className="text-[11px] text-stone-500">
-                            {googleMapsUrl
-                              ? 'جاهز للمندوب للوصول المباشر دون الحاجة للاتصال بك'
-                              : 'حرّك الخريطة أو ابحث عن حيك لتثبيت باب بيتك'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowLocationPickerModal(true)}
-                        style={{ backgroundColor: brand.accentColor }}
-                        className="px-3 py-2 text-white rounded-xl text-xs font-bold shrink-0 hover:opacity-90 active:scale-95 transition-all shadow-xs cursor-pointer flex items-center gap-1"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        <span>{googleMapsUrl ? 'تعديل بالخريطة' : 'فتح الخريطة'}</span>
-                      </button>
-                    </div>
-
+                    <label className="block text-xs font-bold text-stone-800 mb-1">
+                      الحي واسم الشارع أو تفاصيل العنوان <span className="text-red-500">*</span>
+                    </label>
                     <input
                       type="text"
                       required
@@ -1072,20 +990,115 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       placeholder="مثال: حي الياسمين، شارع أنس بن مالك، فيلا 12"
                       className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
-                    {googleMapsUrl && (
-                      <div className="mt-1.5 p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>إحداثيات التوصيل موثقة وجاهزة لمسار السائق المباشر</span>
+
+                    {/* Compact 1-Tap Toggle for Map Picker / GPS / SPL National Address */}
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedLocation((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                          showAdvancedLocation || googleMapsUrl || splSuccessMsg
+                            ? 'bg-blue-50 border-blue-200 text-blue-800'
+                            : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                        }`}
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span>
+                          {showAdvancedLocation
+                            ? 'إخفاء خيارات الخريطة والعنوان الوطني'
+                            : 'تحديد الموقع على الخريطة / العنوان الوطني'}
                         </span>
+                        {(googleMapsUrl || splSuccessMsg) && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                      </button>
+
+                      {googleMapsUrl && (
                         <a
                           href={googleMapsUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-[11px] underline text-emerald-800 font-bold"
+                          className="text-[11px] underline text-emerald-700 font-bold flex items-center gap-1"
                         >
-                          معاينة الموقع
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>تم توثيق الموقع بالخريطة</span>
                         </a>
+                      )}
+                    </div>
+
+                    {/* Collapsible Map / GPS / SPL Helper Panel */}
+                    {showAdvancedLocation && (
+                      <div className="mt-2.5 p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 animate-in fade-in duration-200">
+                        {/* Quick Map & GPS Buttons */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowLocationPickerModal(true)}
+                            style={{ backgroundColor: brand.accentColor }}
+                            className="min-h-[40px] px-3 py-2 text-white rounded-xl text-xs font-bold hover:opacity-90 active:scale-95 transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>{googleMapsUrl ? 'تعديل الموقع على الخريطة' : 'تحديد بالخريطة التفاعلية'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleGetLocation}
+                            disabled={isLocating}
+                            className="min-h-[40px] px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                          >
+                            {isLocating ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                            ) : (
+                              <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                            )}
+                            <span>{isLocating ? 'جاري التحديد...' : 'موقعي الحالي (GPS)'}</span>
+                          </button>
+                        </div>
+
+                        {/* Saudi National Address (SPL) Quick Lookup */}
+                        <div className="pt-2 border-t border-stone-200/80 space-y-1.5">
+                          <span className="text-[11px] font-bold text-emerald-900 flex items-center gap-1">
+                            <span>العنوان الوطني المختصر (SPL - اختياري):</span>
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={8}
+                              value={splShortCode}
+                              onChange={(e) => setSplShortCode(e.target.value.toUpperCase())}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleLookupNationalAddress();
+                                }
+                              }}
+                              placeholder="مثال: RRRD2929 أو ALUL1885"
+                              className="flex-1 px-3 py-2 bg-white border border-stone-200 rounded-xl text-stone-900 text-xs font-mono tracking-wider uppercase focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                              dir="ltr"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleLookupNationalAddress}
+                              disabled={isLookingUpSpl || !splShortCode.trim()}
+                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
+                            >
+                              {isLookingUpSpl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <span>تحقق</span>}
+                            </button>
+                          </div>
+                          {splSuccessMsg && (
+                            <p className="text-[11px] text-emerald-700 flex items-center gap-1 font-bold">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{splSuccessMsg}</span>
+                            </p>
+                          )}
+                          {splErrorMsg && (
+                            <p className="text-[11px] text-red-600 flex items-center gap-1 font-bold">
+                              <AlertCircle className="w-3.5 h-3.5" />
+                              <span>{splErrorMsg}</span>
+                            </p>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1133,15 +1146,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   )}
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={handleNextFromStep1}
-                className="w-full py-3.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer mt-4"
-              >
-                <span>المتابعة إلى طريقة الدفع</span>
-                <ChevronLeft className="w-4 h-4" />
-              </button>
             </div>
           )}
 
@@ -1474,32 +1478,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 </div>
               )}
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrentStep(1)}
-                  className="px-4 py-3 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-2xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                  <span>رجوع</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg('');
-                    if (isBankTransferSelected && !bankTransferReceiptDataUrl.trim()) {
-                      setErrorMsg('يرجى إرفاق صورة إيصال التحويل البنكي للمتابعة وإتمام الطلب.');
-                      return;
-                    }
-                    setCurrentStep(3);
-                  }}
-                  className="flex-1 py-3 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <span>مراجعة وتأكيد الطلب</span>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
             </div>
           )}
 
@@ -1699,6 +1677,48 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </form>
           )}
         </div>
+
+        {/* Sticky Thumb-Zone Footer for Step 1 & Step 2 */}
+        {currentStep === 1 && (
+          <div className="sticky bottom-0 px-4 sm:px-6 pt-3 pb-safe bg-white border-t border-stone-200 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
+            <button
+              type="button"
+              onClick={handleNextFromStep1}
+              className="w-full min-h-[48px] py-3.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+            >
+              <span>المتابعة إلى طريقة الدفع</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {currentStep === 2 && (
+          <div className="sticky bottom-0 px-4 sm:px-6 pt-3 pb-safe bg-white border-t border-stone-200 shadow-[0_-4px_16px_rgba(0,0,0,0.04)] flex gap-2">
+            <button
+              type="button"
+              onClick={() => setCurrentStep(1)}
+              className="min-h-[48px] px-4 py-3 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-2xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+              <span>رجوع</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg('');
+                if (isBankTransferSelected && !bankTransferReceiptDataUrl.trim()) {
+                  setErrorMsg('يرجى إرفاق صورة إيصال التحويل البنكي للمتابعة وإتمام الطلب.');
+                  return;
+                }
+                setCurrentStep(3);
+              }}
+              className="flex-1 min-h-[48px] py-3 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            >
+              <span>مراجعة وتأكيد الطلب</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Paylink Online Payment Gateway Modal */}
