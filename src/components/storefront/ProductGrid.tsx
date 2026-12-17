@@ -92,19 +92,19 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
   }, [hasMore, sortedProducts.length]);
 
   return (
-    <section className="space-y-3 sm:space-y-4">
+    <section className="space-y-4">
       {/* Controls & Counts Bar */}
-      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm text-stone-600 pb-2 border-b border-stone-200">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <span className="font-bold text-stone-900 text-xs sm:text-sm whitespace-nowrap">المنتجات:</span>
-          <span className="bg-stone-100 text-stone-800 px-2 py-0.5 rounded-md font-mono tabular-nums text-xs font-bold">
+      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-600 pb-3 border-b border-slate-200/80">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">المنتجات</span>
+          <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg font-mono tabular-nums text-xs font-bold">
             {sortedProducts.length}
           </span>
           {isFiltered && (
             <button
               type="button"
               onClick={onResetFilters}
-              className="underline text-[11px] sm:text-xs mr-1 font-bold cursor-pointer whitespace-nowrap"
+              className="text-[11px] sm:text-xs ms-1 font-bold hover:underline cursor-pointer whitespace-nowrap"
               style={{ color: brand.accentColor }}
             >
               إلغاء التصفية
@@ -113,12 +113,13 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
         </div>
 
         {/* Sort Select */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-stone-400 hidden sm:inline" />
+        <div className="flex items-center gap-2 shrink-0">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
-            className="bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs text-stone-800 focus:outline-none focus:ring-1 focus:ring-blue-500/20 cursor-pointer"
+            onChange={(e) => setSortBy(e.target.value as 'default' | 'newest' | 'discount' | 'price-asc' | 'price-desc')}
+            aria-label="ترتيب المنتجات"
+            className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/15 cursor-pointer"
           >
             <option value="default">المميز والأكثر طلباً</option>
             <option value="newest">الأحدث إضافة</option>
@@ -131,25 +132,25 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
 
       {/* Grid of cards */}
       {isLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 md:gap-6 animate-pulse">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 animate-pulse">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="bg-white rounded-xl sm:rounded-2xl overflow-hidden border border-stone-200 shadow-2xs flex flex-col">
-              <div className="aspect-square sm:aspect-4/3 bg-stone-200" />
-              <div className="p-3 space-y-2">
-                <div className="h-3 bg-stone-200 rounded w-1/3" />
-                <div className="h-4 bg-stone-200 rounded w-3/4" />
-                <div className="h-4 bg-stone-200 rounded w-1/2 pt-2" />
+            <div key={i} className="bg-white rounded-2xl overflow-hidden border border-slate-200/80 shadow-2xs flex flex-col">
+              <div className="aspect-square sm:aspect-4/3 bg-slate-200/80" />
+              <div className="p-3.5 space-y-2.5">
+                <div className="h-3 bg-slate-200/80 rounded-md w-1/3" />
+                <div className="h-4 bg-slate-200/80 rounded-md w-4/5" />
+                <div className="h-4 bg-slate-200/80 rounded-md w-1/2 pt-2" />
               </div>
             </div>
           ))}
         </div>
       ) : sortedProducts.length === 0 ? (
-        <div className="py-16 text-center space-y-3 bg-white rounded-2xl border border-stone-200 p-6 shadow-2xs">
-          <div className="w-12 h-12 rounded-full bg-stone-100 text-stone-400 mx-auto flex items-center justify-center">
+        <div className="py-16 text-center space-y-3 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
             <SearchX className="w-6 h-6" />
           </div>
-          <h3 className="text-sm font-bold text-stone-800">لا توجد نتائج مطابقة لبحثك</h3>
-          <p className="text-xs text-stone-500 max-w-xs mx-auto">
+          <h3 className="text-sm font-bold text-slate-800">لا توجد نتائج مطابقة لبحثك</h3>
+          <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
             جرب البحث بكلمات أخرى أو اختر قسماً مختلفاً من القائمة أعلاه.
           </p>
           {isFiltered && (
@@ -157,7 +158,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
               <button
                 type="button"
                 onClick={onResetFilters}
-                className="px-4 py-2 text-white rounded-xl text-xs font-bold shadow-2xs active:scale-95 transition-transform cursor-pointer"
+                className="px-5 py-2.5 text-white rounded-xl text-xs font-bold shadow-xs hover:opacity-95 active:scale-95 transition-all cursor-pointer"
                 style={{ backgroundColor: brand.accentColor }}
               >
                 عرض كل المنتجات
@@ -167,7 +168,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 md:gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
             {visibleProducts.map((product) => (
               <ProductCard
                 key={product.id}
@@ -186,10 +187,10 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
               <button
                 type="button"
                 onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE * 2, sortedProducts.length))}
-                className="px-6 py-2.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-bold shadow-2xs flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+                className="px-6 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs flex items-center gap-2 cursor-pointer transition-all active:scale-95"
               >
                 <span>عرض المزيد من المنتجات ({sortedProducts.length - visibleCount} متبقي)</span>
-                <ChevronDown className="w-4 h-4 text-stone-400" />
+                <ChevronDown className="w-4 h-4 text-slate-400" />
               </button>
             </div>
           )}

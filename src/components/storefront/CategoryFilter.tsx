@@ -17,18 +17,18 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({
   brandTheme,
 }) => {
   const brand = brandTheme || {
-    primaryColor: '#0B253F',
-    accentColor: '#0077FF',
-    highlightColor: '#A5F3B6',
-    backgroundColor: '#F8F3ED',
-    neutralColor: '#E4E7EB',
-    textColor: '#0B253F',
+    primaryColor: '#0F172A',
+    accentColor: '#2563EB',
+    highlightColor: '#86EFAC',
+    backgroundColor: '#F8FAFC',
+    neutralColor: '#E2E8F0',
+    textColor: '#0F172A',
   };
 
   return (
-    <div className="relative my-3 sm:my-5">
-      <div 
-        className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1 px-0.5 -mx-1"
+    <div className="relative my-4 sm:my-5">
+      <div
+        className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1 px-0.5"
         style={{ scrollSnapType: 'x proximity' }}
       >
         {/* All Products Tab */}
@@ -37,20 +37,20 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({
           onClick={() => onSelectCategory('all')}
           style={{
             backgroundColor: activeCategory === 'all' ? brand.primaryColor : '#FFFFFF',
-            borderColor: brand.neutralColor,
+            borderColor: activeCategory === 'all' ? brand.primaryColor : brand.neutralColor,
             scrollSnapAlign: 'start',
           }}
-          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 flex items-center gap-2 border shadow-2xs active:scale-95 cursor-pointer ${
+          className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 flex items-center gap-2 border active:scale-95 cursor-pointer ${
             activeCategory === 'all'
-              ? 'text-white'
-              : 'text-stone-700 hover:bg-stone-50'
+              ? 'text-white shadow-xs'
+              : 'text-slate-700 hover:bg-slate-50 hover:border-slate-300'
           }`}
         >
           <span>جميع الأقسام</span>
           <span
-            className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md"
+            className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md leading-none"
             style={{
-              backgroundColor: activeCategory === 'all' ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
+              backgroundColor: activeCategory === 'all' ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.06)',
               color: activeCategory === 'all' ? '#FFFFFF' : brand.textColor,
             }}
           >
@@ -68,21 +68,21 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({
               onClick={() => onSelectCategory(cat)}
               style={{
                 backgroundColor: isActive ? brand.primaryColor : '#FFFFFF',
-                borderColor: brand.neutralColor,
+                borderColor: isActive ? brand.primaryColor : brand.neutralColor,
                 scrollSnapAlign: 'start',
               }}
-              className={`min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 flex items-center gap-2 border shadow-2xs active:scale-95 cursor-pointer ${
+              className={`min-h-[42px] px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 flex items-center gap-2 border active:scale-95 cursor-pointer ${
                 isActive
-                  ? 'text-white'
-                  : 'text-stone-700 hover:bg-stone-50'
+                  ? 'text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-50 hover:border-slate-300'
               }`}
             >
               <span className="whitespace-nowrap">{cat}</span>
               {categoryCounts[cat] !== undefined && (
                 <span
-                  className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md"
+                  className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md leading-none"
                   style={{
-                    backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.06)',
+                    backgroundColor: isActive ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.06)',
                     color: isActive ? '#FFFFFF' : brand.textColor,
                   }}
                 >

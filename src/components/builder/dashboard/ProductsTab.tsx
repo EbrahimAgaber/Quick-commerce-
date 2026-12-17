@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   Download,
@@ -10,6 +10,9 @@ import {
   Edit3,
   FileJson,
   Upload,
+  ChevronDown,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import type { Product, StoreSettings } from '../../../types/store';
 import { getProductUnitLabel } from '../../../types/store';
@@ -43,143 +46,275 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   onOpenRestoreBackupModal,
 }) => {
   const [productSearch, setProductSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'out_of_stock'>('all');
+  const [isToolsOpen, setIsToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isToolsOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setIsToolsOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsToolsOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isToolsOpen]);
+
+  const inStockCount = useMemo(() => products.filter((p) => p.inStock).length, [products]);
+  const outOfStockCount = products.length - inStockCount;
 
   const filteredProductsList = useMemo(() => {
-    if (!productSearch.trim()) return products;
     const q = productSearch.toLowerCase().trim();
-    return products.filter((p) =>
-      p.name.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q) ||
-      (p.description && p.description.toLowerCase().includes(q))
-    );
-  }, [products, productSearch]);
+    return products.filter((p) => {
+      if (stockFilter === 'in_stock' && !p.inStock) return false;
+      if (stockFilter === 'out_of_stock' && p.inStock) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        (p.description && p.description.toLowerCase().includes(q))
+      );
+    });
+  }, [products, productSearch, stockFilter]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+    <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-base sm:text-lg font-bold text-stone-900">
-            كتالوج المنتجات ({products.length})
-          </h3>
-          <p className="text-xs text-stone-500">
-            ارفع صور منتجاتك من جوالك أو جهازك مباشرة واستخدم الذكاء الاصطناعي لكتابة الوصف
+          <div className="flex items-center gap-2">
+            <h3 className="text-base sm:text-lg font-bold text-slate-900">كتالوج المنتجات</h3>
+            <span className="text-xs font-mono tabular-nums font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
+              {products.length}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            أدر منتجاتك، الأسعار، والمخزون بسهولة مع دعم الاستيراد والنسخ الاحتياطي
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-56 min-w-[160px]">
-            <input
-              type="text"
-              value={productSearch}
-              onChange={(e) => setProductSearch(e.target.value)}
-              placeholder="ابحث بالاسم أو القسم..."
-              className="w-full pr-8 pl-3 py-2 text-xs bg-white border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
-            />
-            <Search className="w-3.5 h-3.5 text-stone-400 absolute right-2.5 top-2.5 pointer-events-none" />
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {/* Secondary Catalog Tools Menu */}
+          <div className="relative" ref={toolsRef}>
+            <button
+              type="button"
+              onClick={() => setIsToolsOpen((prev) => !prev)}
+              className="px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200 shadow-2xs"
+            >
+              <MoreHorizontal className="w-4 h-4 text-slate-500" />
+              <span>أدوات الكتالوج</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isToolsOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {isToolsOpen && (
+              <div
+                className="absolute end-0 top-full mt-2 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 p-1.5 z-40 animate-in fade-in zoom-in-95"
+                onClick={() => setIsToolsOpen(false)}
+              >
+                <div className="px-2.5 py-1.5 text-[11px] font-bold text-slate-400">
+                  استيراد وتصدير
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenCsvImport}
+                  className="w-full text-start px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>استيراد من CSV / Sheets</span>
+                </button>
+
+                {products.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onExportCSV}
+                    className="w-full text-start px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>تصدير الكتالوج (CSV)</span>
+                  </button>
+                )}
+
+                {(onDownloadBackupJson || onOpenRestoreBackupModal) && (
+                  <>
+                    <div className="border-t border-slate-100 my-1.5" />
+                    <div className="px-2.5 py-1 text-[11px] font-bold text-slate-400">
+                      النسخ الاحتياطي
+                    </div>
+                  </>
+                )}
+
+                {onDownloadBackupJson && (
+                  <button
+                    type="button"
+                    onClick={onDownloadBackupJson}
+                    className="w-full text-start px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <FileJson className="w-4 h-4 text-slate-700 shrink-0" />
+                    <span>تحميل نسخة احتياطية (JSON)</span>
+                  </button>
+                )}
+
+                {onOpenRestoreBackupModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenRestoreBackupModal}
+                    className="w-full text-start px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>استعادة نسخة احتياطية</span>
+                  </button>
+                )}
+
+                {products.length > 0 && (
+                  <>
+                    <div className="border-t border-slate-100 my-1.5" />
+                    <button
+                      type="button"
+                      onClick={onClearCatalog}
+                      className="w-full text-start px-2.5 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" />
+                      <span>تفريغ الكتالوج بالكامل</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
-          {onDownloadBackupJson && (
-            <button
-              type="button"
-              onClick={onDownloadBackupJson}
-              className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
-              title="تحميل نسخة احتياطية كاملة للمتجر والمنتجات والصور بصيغة JSON"
-            >
-              <FileJson className="w-3.5 h-3.5 text-emerald-400" />
-              <span>تحميل نسخة احتياطية (JSON)</span>
-            </button>
-          )}
-
-          {onOpenRestoreBackupModal && (
-            <button
-              type="button"
-              onClick={onOpenRestoreBackupModal}
-              className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-blue-200 shrink-0"
-              title="استعادة نسخة احتياطية محفوظة للمتجر والمنتجات من ملف JSON"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>استعادة نسخة احتياطية</span>
-            </button>
-          )}
-
-          {products.length > 0 && (
-            <button
-              type="button"
-              onClick={onExportCSV}
-              className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-emerald-200 shrink-0"
-              title="تصدير المنتجات الحالية إلى ملف CSV / Excel"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">تصدير CSV / Excel</span>
-            </button>
-          )}
-
+          {/* Primary CTA */}
           <button
             type="button"
-            onClick={onOpenCsvImport}
-            className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-300 shrink-0 shadow-2xs"
-            title="استيراد منتجات من ملف CSV أو Google Sheets"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>استيراد CSV</span>
-          </button>
-
-          {products.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearCatalog}
-              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-rose-200 shrink-0"
-              title="تفريغ كافة المنتجات من المتجر"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">تفريغ الكتالوج</span>
-            </button>
-          )}
-
-          <button
             onClick={onOpenAddProduct}
-            className="px-4 py-2 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
+            className="px-4 py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
             <span>إضافة منتج</span>
           </button>
         </div>
       </div>
 
-      {/* Products Grid */}
-      {filteredProductsList.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-stone-200 p-12 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-stone-100 text-stone-400 flex items-center justify-center mx-auto">
-            <ShoppingBag className="w-6 h-6" />
-          </div>
-          <h4 className="font-bold text-stone-800 text-sm">لا توجد منتجات حالياً</h4>
-          <p className="text-xs text-stone-500 max-w-sm mx-auto">
-            {productSearch ? 'جرّب البحث بكلمة مختلفة' : 'ابدأ بإضافة أول منتج أو استعد نسختك الاحتياطية (JSON) أو استورد منتجاتك من Google Sheets'}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            {onOpenRestoreBackupModal && (
+      {/* Filter & Search Bar */}
+      {products.length > 0 && (
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs font-bold">
+            {(
+              [
+                { id: 'all', label: 'الكل', count: products.length },
+                { id: 'in_stock', label: 'متوفر', count: inStockCount },
+                { id: 'out_of_stock', label: 'نفذت الكمية', count: outOfStockCount },
+              ] as const
+            ).map((tab) => (
               <button
-                onClick={onOpenRestoreBackupModal}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                key={tab.id}
+                type="button"
+                onClick={() => setStockFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-xl transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  stockFilter === tab.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                }`}
               >
-                <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                <span>استعادة نسخة احتياطية (JSON)</span>
+                <span>{tab.label}</span>
+                <span
+                  className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${
+                    stockFilter === tab.id ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+              placeholder="ابحث بالاسم أو القسم..."
+              className="w-full ps-9 pe-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-slate-300 focus:ring-2 focus:ring-blue-500/15"
+            />
+            {productSearch && (
+              <button
+                type="button"
+                onClick={() => setProductSearch('')}
+                className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="مسح البحث"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              onClick={onOpenCsvImport}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>استيراد من Google Sheets (CSV)</span>
-            </button>
-            <button
-              onClick={onOpenAddProduct}
-              className="px-4 py-2 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>إضافة منتج يدوياً</span>
-            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Products Grid */}
+      {filteredProductsList.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center space-y-3 shadow-2xs">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+            <ShoppingBag className="w-6 h-6" />
+          </div>
+          <h4 className="font-bold text-slate-800 text-sm">
+            {products.length === 0 ? 'لا توجد منتجات حالياً' : 'لا توجد منتجات مطابقة للتصفية'}
+          </h4>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+            {productSearch || stockFilter !== 'all'
+              ? 'جرّب تغيير كلمة البحث أو إعادة تعيين التصفية.'
+              : 'ابدأ بإضافة أول منتج أو استورد منتجاتك من ملف CSV أو استعد نسختك الاحتياطية.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            {products.length === 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenAddProduct}
+                  className="px-4 py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إضافة منتج يدوياً</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenCsvImport}
+                  className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  <span>استيراد CSV</span>
+                </button>
+                {onOpenRestoreBackupModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenRestoreBackupModal}
+                    className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Upload className="w-4 h-4 text-blue-600" />
+                    <span>استعادة نسخة (JSON)</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setProductSearch('');
+                  setStockFilter('all');
+                }}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors"
+              >
+                عرض جميع المنتجات
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -187,11 +322,11 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           {filteredProductsList.map((prod) => (
             <div
               key={prod.id}
-              className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between"
+              className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs hover:shadow-md hover:border-slate-300/80 transition-all flex flex-col justify-between"
             >
               <div className="p-4 space-y-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-stone-100 shrink-0 border border-stone-100 relative">
+                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-200/70 relative">
                     <ProductImage
                       src={prod.imageUrl}
                       alt={prod.name}
@@ -205,22 +340,25 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                       imgClassName="w-full h-full object-cover"
                     />
                     {prod.featured && (
-                      <span className="absolute top-1 right-1 bg-amber-400 text-stone-950 p-0.5 rounded-full z-20">
+                      <span
+                        className="absolute top-1 start-1 bg-amber-400 text-slate-950 p-0.5 rounded-full z-20 shadow-xs"
+                        title="منتج مميز"
+                      >
                         <Star className="w-2.5 h-2.5 fill-current" />
                       </span>
                     )}
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 truncate">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 truncate">
                         {prod.category}
                       </span>
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
                           prod.inStock
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-red-100 text-red-800'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200/80'
                         }`}
                       >
                         {prod.inStock
@@ -231,21 +369,21 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                       </span>
                     </div>
 
-                    <h4 className="font-bold text-stone-900 text-sm mt-1 truncate">
+                    <h4 className="font-bold text-slate-900 text-sm mt-1.5 truncate">
                       {prod.name}
                     </h4>
 
-                    <div className="flex items-baseline gap-1.5 mt-1">
-                      <span className="font-black text-sm text-[#0F172A] font-mono">
+                    <div className="flex items-baseline gap-1.5 mt-1 flex-wrap">
+                      <span className="font-black text-sm text-slate-900 font-mono tabular-nums">
                         {(prod.salePrice ?? prod.price).toLocaleString('en-US')} {settings.currency}
                       </span>
                       {prod.unit && prod.unit !== 'piece' && (
-                        <span className="text-[11px] font-medium text-stone-500">
+                        <span className="text-[11px] font-medium text-slate-500">
                           / {getProductUnitLabel(prod.unit, prod.unitLabel)}
                         </span>
                       )}
                       {Boolean(prod.salePrice && prod.salePrice < prod.price) && (
-                        <span className="text-xs text-stone-400 line-through font-mono mr-1">
+                        <span className="text-xs text-slate-400 line-through font-mono tabular-nums ms-1">
                           {prod.price.toLocaleString('en-US')} {settings.currency}
                         </span>
                       )}
@@ -254,23 +392,23 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </div>
 
                 {prod.description && (
-                  <p className="text-xs text-stone-500 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
                     {prod.description}
                   </p>
                 )}
 
                 {prod.variants && prod.variants.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
+                  <div className="flex flex-wrap gap-1 pt-0.5">
                     {prod.variants.slice(0, 3).map((v: string, i: number) => (
                       <span
                         key={i}
-                        className="text-[10px] px-2 py-0.5 rounded-md bg-slate-50 text-[#0F172A] border border-stone-200"
+                        className="text-[10px] px-2 py-0.5 rounded-md bg-slate-50 text-slate-700 border border-slate-200/80"
                       >
                         {v}
                       </span>
                     ))}
                     {prod.variants.length > 3 && (
-                      <span className="text-[10px] text-stone-400 self-center">
+                      <span className="text-[10px] text-slate-400 self-center">
                         +{prod.variants.length - 3} أخرى
                       </span>
                     )}
@@ -279,29 +417,36 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               </div>
 
               {/* Card Bottom Actions */}
-              <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center justify-between text-xs">
+              <div className="px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between text-xs">
                 <button
+                  type="button"
                   onClick={() => onToggleProductStock(prod.id)}
                   className={`text-[11px] font-bold transition-colors cursor-pointer ${
-                    prod.inStock ? 'text-stone-500 hover:text-stone-800' : 'text-emerald-600 font-bold'
+                    prod.inStock
+                      ? 'text-slate-500 hover:text-slate-800'
+                      : 'text-emerald-700 hover:text-emerald-800'
                   }`}
                 >
-                  {prod.inStock ? 'تعيين كغير متوفر' : 'تعيين كمتوفر الآن'}
+                  {prod.inStock ? 'تعيين كغير متوفر' : 'تعيين كمتوفر'}
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <button
+                    type="button"
                     onClick={() => onOpenEditProduct(prod)}
-                    className="p-1.5 text-stone-600 hover:text-[#2563EB] hover:bg-white rounded-lg transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 text-slate-700 hover:text-[#2563EB] hover:bg-white rounded-lg transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
                     title="تعديل المنتج"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
+                    <span>تعديل</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => onDeleteProduct(prod.id)}
-                    className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
                     title="حذف المنتج"
+                    aria-label="حذف المنتج"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

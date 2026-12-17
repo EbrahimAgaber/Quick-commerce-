@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Truck,
   Download,
@@ -10,11 +10,11 @@ import {
   MessageCircle,
   Eye,
   FileText,
-  Printer,
   Tag,
   CheckCircle2,
   Clock,
   X,
+  Store,
 } from 'lucide-react';
 import type { Order, OrderStatus, StoreSettings, OrderItem } from '../../../types/store';
 import type { PrintDocumentFormat } from '../../storefront/InvoiceModal';
@@ -41,6 +41,25 @@ interface OrdersTabProps {
   isWhatsAppConnected?: boolean;
 }
 
+const getStatusSelectClasses = (status: OrderStatus): string => {
+  if (status === 'Delivered' || status === 'Paid') {
+    return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+  }
+  if (status === 'Return Requested' || status === 'In Progress') {
+    return 'bg-amber-50 text-amber-800 border-amber-200';
+  }
+  if (status === 'Returned' || status === 'Refunded') {
+    return 'bg-purple-50 text-purple-800 border-purple-200';
+  }
+  if (status === 'Out for Delivery') {
+    return 'bg-blue-50 text-blue-800 border-blue-200';
+  }
+  if (status === 'Cancelled') {
+    return 'bg-rose-50 text-rose-800 border-rose-200';
+  }
+  return 'bg-slate-100 text-slate-800 border-slate-200';
+};
+
 export const OrdersTab: React.FC<OrdersTabProps> = ({
   orders,
   settings,
@@ -61,6 +80,15 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatus | 'ALL'>('ALL');
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
   const [previewReceiptOrder, setPreviewReceiptOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    if (!previewReceiptOrder) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewReceiptOrder(null);
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [previewReceiptOrder]);
 
   const isBankTransferOrder = (ord: Order) =>
     Boolean(
@@ -93,6 +121,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       ),
     [dedupedOrders]
   );
+
   const totalRevenue = useMemo(
     () =>
       Math.round(
@@ -103,7 +132,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       ) / 100,
     [validOrders]
   );
-  const deliveredOrders = useMemo(() => dedupedOrders.filter((o) => o.status === 'Delivered').length, [dedupedOrders]);
+
+  const deliveredOrders = useMemo(
+    () => dedupedOrders.filter((o) => o.status === 'Delivered').length,
+    [dedupedOrders]
+  );
 
   const averageOrderValue = useMemo(() => {
     return validOrders.length > 0 ? Math.round(totalRevenue / validOrders.length) : 0;
@@ -135,7 +168,13 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
   const filteredOrders = useMemo(() => {
     return dedupedOrders.filter((ord) => {
-      if (orderStatusFilter !== 'ALL' && ord.status !== orderStatusFilter) return false;
+      if (orderStatusFilter !== 'ALL') {
+        if (orderStatusFilter === 'Returned') {
+          if (ord.status !== 'Returned' && ord.status !== 'Refunded') return false;
+        } else if (ord.status !== orderStatusFilter) {
+          return false;
+        }
+      }
       if (orderSearchQuery.trim()) {
         const q = orderSearchQuery.toLowerCase().trim();
         const matchId = ord.id.toLowerCase().includes(q);
@@ -149,13 +188,19 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   }, [dedupedOrders, orderStatusFilter, orderSearchQuery]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-stone-900">سجل طلبات العملاء الفوري</h3>
-          <span className="text-xs text-stone-500">
-            تصل الطلبات هنا تلقائياً بالوقت الفعلي وتنعكس حالتها عند تتبع العميل لطلبه
-          </span>
+          <div className="flex items-center gap-2">
+            <h3 className="text-base sm:text-lg font-bold text-slate-900">سجل الطلبات</h3>
+            <span className="text-xs font-mono tabular-nums font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
+              {dedupedOrders.length}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            تابع الطلبات الواردة بالوقت الفعلي، اعتمد التحويلات، ونسّق التوصيل مع المندوب
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -163,91 +208,111 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             <button
               type="button"
               onClick={onOpenWhatsAppConnect}
-              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer border ${
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shadow-2xs transition-colors cursor-pointer border ${
                 isWhatsAppConnected
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                  : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
               }`}
-              title="ربط واتساب لإرسال مهام التوصيل للمندوب تلقائياً في الخلفية"
+              title="ربط واتساب لإرسال مهام التوصيل للمندوب تلقائياً"
             >
-              <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{isWhatsAppConnected ? 'واتساب متصل بالخلفية 🟢' : 'ربط واتساب (QR) ⚡'}</span>
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isWhatsAppConnected ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              />
+              <span>{isWhatsAppConnected ? 'واتساب متصل' : 'ربط واتساب'}</span>
+            </button>
+          )}
+
+          {orders.length > 0 && (
+            <button
+              type="button"
+              onClick={onExportCSV}
+              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>تصدير CSV</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenSettlement}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
             title="تصفية حسابات ومبالغ التوصيل مع المندوب"
           >
-            <Truck className="w-3.5 h-3.5" />
-            <span>دفتر تصفية المندوب (Driver Ledger)</span>
+            <Truck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>تصفية المندوب</span>
           </button>
-
-          {orders.length > 0 && (
-            <button
-              type="button"
-              onClick={onExportCSV}
-              className="px-3.5 py-2 bg-white hover:bg-stone-50 text-stone-800 border border-stone-200 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>تصدير الطلبات لملف Excel (CSV)</span>
-            </button>
-          )}
         </div>
       </div>
 
       {/* Analytics & Insights Performance Breakdown */}
       {validOrders.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           {/* AOV & Efficiency Card */}
-          <div className="bg-white p-4 rounded-2xl border border-stone-200 space-y-2">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-stone-700">مؤشرات الأداء والكفاءة</span>
-              <TrendingUp className="w-4 h-4 text-emerald-600" />
+              <span className="text-xs font-bold text-slate-700">الأداء والكفاءة</span>
+              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <TrendingUp className="w-4 h-4" />
+              </div>
             </div>
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-2">
               <div className="flex justify-between items-center text-xs">
-                <span className="text-stone-500">متوسط قيمة السلة (AOV):</span>
-                <span className="font-mono font-bold text-stone-900">{averageOrderValue} {settings.currency}</span>
+                <span className="text-slate-500">متوسط قيمة الطلب</span>
+                <span className="font-mono tabular-nums font-bold text-slate-900">
+                  {averageOrderValue.toLocaleString('en-US')} {settings.currency}
+                </span>
               </div>
               <div className="flex justify-between items-center text-xs">
-                <span className="text-stone-500">معدل اكتمال الطلبات:</span>
-                <span className="font-mono font-bold text-emerald-700">
-                  {orders.length > 0 ? Math.round((deliveredOrders / orders.length) * 100) : 0}%
+                <span className="text-slate-500">معدل إتمام التوصيل</span>
+                <span className="font-mono tabular-nums font-bold text-emerald-700">
+                  {dedupedOrders.length > 0 ? Math.round((deliveredOrders / dedupedOrders.length) * 100) : 0}%
                 </span>
               </div>
             </div>
           </div>
 
           {/* Geographic Performance */}
-          <div className="bg-white p-4 rounded-2xl border border-stone-200 space-y-2">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-stone-700">أعلى المدن مبيعاً (Geographic)</span>
-              <MapPin className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-bold text-slate-700">أعلى المدن مبيعاً</span>
+              <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                <MapPin className="w-4 h-4" />
+              </div>
             </div>
-            <div className="space-y-1 max-h-24 overflow-y-auto text-xs">
+            <div className="space-y-1.5 max-h-24 overflow-y-auto text-xs">
               {cityBreakdown.slice(0, 3).map(([cityName, data]) => (
-                <div key={cityName} className="flex justify-between items-center">
-                  <span className="text-stone-700 font-medium truncate max-w-[120px]">{cityName} ({data.count})</span>
-                  <span className="font-mono font-bold text-stone-900">{data.total.toLocaleString('en-US')} {settings.currency}</span>
+                <div key={cityName} className="flex justify-between items-center gap-2">
+                  <span className="text-slate-700 font-medium truncate">
+                    {cityName} <span className="text-slate-400">({data.count})</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
+                    {data.total.toLocaleString('en-US')} {settings.currency}
+                  </span>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Top Selling Products */}
-          <div className="bg-white p-4 rounded-2xl border border-stone-200 space-y-2">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-stone-700">المنتجات الأكثر طلباً (Top Products)</span>
-              <ShoppingBag className="w-4 h-4 text-amber-600" />
+              <span className="text-xs font-bold text-slate-700">المنتجات الأكثر طلباً</span>
+              <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+                <ShoppingBag className="w-4 h-4" />
+              </div>
             </div>
-            <div className="space-y-1 max-h-24 overflow-y-auto text-xs">
+            <div className="space-y-1.5 max-h-24 overflow-y-auto text-xs">
               {topProducts.slice(0, 3).map((p, idx) => (
-                <div key={idx} className="flex justify-between items-center">
-                  <span className="text-stone-700 font-medium truncate max-w-[130px]">{p.name} ({p.qty} قطعة)</span>
-                  <span className="font-mono font-bold text-stone-900">{p.revenue.toLocaleString('en-US')} {settings.currency}</span>
+                <div key={idx} className="flex justify-between items-center gap-2">
+                  <span className="text-slate-700 font-medium truncate">
+                    {p.name} <span className="text-slate-400">({p.qty})</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
+                    {p.revenue.toLocaleString('en-US')} {settings.currency}
+                  </span>
                 </div>
               ))}
             </div>
@@ -257,27 +322,37 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
       {/* Orders Filter & Search Bar */}
       {orders.length > 0 && (
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-stone-200">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 text-xs font-bold">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs font-bold">
             {(
               [
-                { id: 'ALL', label: `الكل (${orders.length})` },
+                { id: 'ALL', label: `الكل (${dedupedOrders.length})` },
                 { id: 'Received', label: 'تم الاستلام' },
                 { id: 'In Progress', label: 'قيد التجهيز' },
                 { id: 'Out for Delivery', label: 'جاري التوصيل' },
-                { id: 'Delivered', label: `مكتمل (${orders.filter((o) => o.status === 'Delivered').length})` },
-                { id: 'Return Requested', label: `طلبات استرجاع (${orders.filter((o) => o.status === 'Return Requested').length})` },
-                { id: 'Returned', label: `مرتجع (${orders.filter((o) => o.status === 'Returned' || o.status === 'Refunded').length})` },
+                {
+                  id: 'Delivered',
+                  label: `مكتمل (${dedupedOrders.filter((o) => o.status === 'Delivered').length})`,
+                },
+                {
+                  id: 'Return Requested',
+                  label: `طلبات استرجاع (${dedupedOrders.filter((o) => o.status === 'Return Requested').length})`,
+                },
+                {
+                  id: 'Returned',
+                  label: `مرتجع (${dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded').length})`,
+                },
                 { id: 'Cancelled', label: 'ملغي' },
               ] as const
             ).map((st) => (
               <button
                 key={st.id}
+                type="button"
                 onClick={() => setOrderStatusFilter(st.id)}
                 className={`px-3 py-1.5 rounded-xl transition-colors whitespace-nowrap cursor-pointer ${
                   orderStatusFilter === st.id
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
                 }`}
               >
                 {st.label}
@@ -285,69 +360,70 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             ))}
           </div>
 
-          <div className="relative w-full md:w-64">
+          <div className="relative w-full md:w-64 shrink-0">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={orderSearchQuery}
               onChange={(e) => setOrderSearchQuery(e.target.value)}
-              placeholder="ابحث برقم الطلب، اسم العميل، الجوال..."
-              className="w-full pr-8 pl-3 py-1.5 text-xs bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:bg-white"
+              placeholder="ابحث برقم الطلب، العميل، الجوال..."
+              className="w-full ps-9 pe-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-slate-300 focus:ring-2 focus:ring-blue-500/15"
             />
-            <Search className="w-3.5 h-3.5 text-stone-400 absolute right-2.5 top-2 pointer-events-none" />
+            {orderSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setOrderSearchQuery('')}
+                className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="مسح البحث"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-stone-200 p-12 text-center space-y-2">
-          <Package className="w-10 h-10 text-stone-300 mx-auto" />
-          <h4 className="text-sm font-bold text-stone-800">
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center space-y-2.5 shadow-2xs">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+            <Package className="w-6 h-6" />
+          </div>
+          <h4 className="text-sm font-bold text-slate-800">
             {orders.length === 0 ? 'لا توجد طلبات مسجلة حتى الآن' : 'لا توجد طلبات مطابقة للبحث'}
           </h4>
-          <p className="text-xs text-stone-500 max-w-sm mx-auto">
-            شارك رابط متجرك مع عملائك، وستظهر جميع الطلبات الواردة هنا فور إتمامها.
+          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+            {orders.length === 0
+              ? 'شارك رابط متجرك مع عملائك، وستظهر جميع الطلبات الواردة هنا فور إتمامها.'
+              : 'جرّب تغيير حالة التصفية أو البحث بكلمة مختلفة.'}
           </p>
         </div>
       ) : (
         <>
-          {/* Mobile Order Cards (Optimized for Smartphone Merchants) */}
+          {/* Mobile Order Cards */}
           <div className="grid grid-cols-1 gap-3 md:hidden">
             {filteredOrders.map((ord) => (
               <div
                 key={ord.id}
-                className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-2xs"
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3 shadow-2xs"
               >
-                <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <span className="font-mono font-black text-sm text-[#2563EB]">#{ord.id}</span>
-                    <span className="text-[11px] text-stone-400 block">
-                      {ord.timestamp}
-                    </span>
+                    <span className="text-[11px] text-slate-400 block mt-0.5">{ord.timestamp}</span>
                   </div>
                   <select
                     value={ord.status}
                     onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
-                    className={`px-2.5 py-1 rounded-xl text-xs font-bold border focus:outline-none ${
-                      ord.status === 'Delivered' || ord.status === 'Paid'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : ord.status === 'Return Requested'
-                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                        : ord.status === 'Returned' || ord.status === 'Refunded'
-                        ? 'bg-purple-50 text-purple-800 border-purple-300'
-                        : ord.status === 'Out for Delivery'
-                        ? 'bg-blue-50 text-blue-800 border-blue-300'
-                        : ord.status === 'In Progress'
-                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                        : ord.status === 'Cancelled'
-                        ? 'bg-rose-50 text-rose-800 border-rose-300'
-                        : 'bg-stone-100 text-stone-800 border-stone-300'
-                    }`}
+                    aria-label={`تغيير حالة الطلب ${ord.id}`}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border focus:outline-none cursor-pointer ${getStatusSelectClasses(
+                      ord.status
+                    )}`}
                   >
                     <option value="Received">تم الاستلام</option>
-                    <option value="Paid">تم الدفع (مدفوع ✅)</option>
+                    <option value="Paid">تم الدفع</option>
                     <option value="In Progress">قيد التجهيز</option>
                     <option value="Out for Delivery">جاري التوصيل</option>
-                    <option value="Delivered">تم التوصيل بنجاح</option>
+                    <option value="Delivered">تم التوصيل</option>
                     <option value="Return Requested">طلب استرجاع</option>
                     <option value="Returned">تم الإرجاع</option>
                     <option value="Refunded">مسترد</option>
@@ -358,7 +434,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 {/* Bank Transfer Receipt Status & Quick Verification */}
                 {isBankTransferOrder(ord) && (
                   <div
-                    className={`p-2.5 rounded-xl border text-xs space-y-2 ${
+                    className={`p-3 rounded-xl border text-xs space-y-2 ${
                       isOrderPaid(ord)
                         ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                         : 'bg-amber-50/80 border-amber-200 text-amber-900'
@@ -368,18 +444,20 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                       <span className="font-bold flex items-center gap-1.5">
                         {isOrderPaid(ord) ? (
                           <>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>تحويل بنكي — تم اعتماد الدفع ✅</span>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>تحويل بنكي — تم اعتماد الدفع</span>
                           </>
                         ) : (
                           <>
-                            <Clock className="w-3.5 h-3.5 text-amber-600" />
-                            <span>تحويل بنكي — بانتظار مراجعة الإيصال ⏳</span>
+                            <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>تحويل بنكي — بانتظار المراجعة</span>
                           </>
                         )}
                       </span>
                       {ord.bankTransferSenderName && (
-                        <span className="text-[10px] opacity-80">المحوّل: {ord.bankTransferSenderName}</span>
+                        <span className="text-[10px] opacity-80 truncate">
+                          المحوّل: {ord.bankTransferSenderName}
+                        </span>
                       )}
                     </div>
                     <div className="flex items-center gap-2">
@@ -387,106 +465,107 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                         <button
                           type="button"
                           onClick={() => setPreviewReceiptOrder(ord)}
-                          className="px-2.5 py-1.5 bg-white hover:bg-stone-50 text-stone-800 border border-stone-200 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Eye className="w-3 h-3" />
-                          <span>معاينة الإيصال المرفق</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>معاينة الإيصال</span>
                         </button>
                       )}
                       {!isOrderPaid(ord) && (
                         <button
                           type="button"
                           onClick={() => onOrderStatusChange(ord.id, 'Paid')}
-                          className="flex-1 py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+                          className="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>اعتماد الإيصال وتأكيد الدفع</span>
+                          <span>اعتماد الدفع</span>
                         </button>
                       )}
                     </div>
                   </div>
                 )}
 
-                <div className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-stone-900">{ord.customerName}</span>
-                    <span className="font-black text-stone-900 font-mono text-sm">
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 truncate">{ord.customerName}</span>
+                    <span className="font-black text-slate-900 font-mono tabular-nums text-sm shrink-0">
                       {ord.grandTotal.toLocaleString('en-US')} {settings.currency}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 flex-wrap text-stone-500">
-                    <span>📍 {ord.city} — {ord.deliveryAddress}</span>
+                  <div className="flex items-center gap-1.5 flex-wrap text-slate-500">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>{ord.city} — {ord.deliveryAddress}</span>
                     {ord.deliveryType === 'pickup' && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                        استلام من الفرع 🏪
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px] inline-flex items-center gap-1">
+                        <Store className="w-3 h-3" />
+                        <span>استلام من الفرع</span>
                       </span>
                     )}
                   </div>
-                  <div className="text-stone-600 bg-stone-50 p-2 rounded-xl font-mono text-[11px] line-clamp-2">
+                  <div className="text-slate-600 bg-slate-50 p-2.5 rounded-xl font-mono text-[11px] line-clamp-2 border border-slate-100">
                     {ord.itemsSummary}
                   </div>
                 </div>
 
-                <div className="pt-1">
+                <div>
                   <input
                     type="text"
                     value={localTrackingNotes[ord.id] ?? ord.trackingNotes ?? ''}
                     onChange={(e) => onTrackingNoteChange(ord.id, e.target.value)}
                     onBlur={() => onCommitTrackingNote(ord.id)}
                     placeholder="رقم البوليصة أو ملاحظة للعميل..."
-                    className="w-full px-3 py-1.5 text-xs bg-stone-50 border border-stone-200 rounded-xl focus:bg-white"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-slate-300 focus:outline-none"
                   />
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-1.5 pt-1">
                   <button
                     type="button"
                     onClick={() => onDispatchToDriver(ord)}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer shadow-2xs text-white ${
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-white ${
                       isWhatsAppConnected
                         ? 'bg-emerald-600 hover:bg-emerald-700'
-                        : 'bg-blue-600 hover:bg-blue-700'
+                        : 'bg-[#2563EB] hover:bg-blue-600'
                     }`}
-                    title={
-                      isWhatsAppConnected
-                        ? 'إرسال تفاصيل الشحنة للمندوب تلقائياً في الخلفية عبر واتساب ⚡'
-                        : 'إرسال تفاصيل الشحنة للمندوب عبر واتساب'
-                    }
+                    title="إرسال تفاصيل الشحنة للمندوب عبر واتساب"
                   >
                     <Truck className="w-3.5 h-3.5" />
-                    <span>{isWhatsAppConnected ? 'للمندوب ⚡' : 'للمندوب'}</span>
+                    <span>للمندوب</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onContactCustomerWhatsApp(ord)}
-                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>العميل</span>
+                    <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>مراسلة العميل</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onSelectOrderDetail(ord)}
-                    className="px-2.5 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer"
+                    title="عرض التفاصيل"
+                    aria-label="عرض تفاصيل الطلب"
                   >
-                    <Eye className="w-3.5 h-3.5" />
+                    <Eye className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenInvoice(ord, 'label')}
-                    className="p-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
-                    title="طباعة ملصق الطرد / بوليصة الشحن (Shipping Label)"
+                    className="p-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl cursor-pointer"
+                    title="طباعة ملصق الشحن"
+                    aria-label="طباعة ملصق الشحن"
                   >
-                    <Tag className="w-3.5 h-3.5" />
-                    <span className="text-[10px]">ملصق</span>
+                    <Tag className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenInvoice(ord, 'a4')}
-                    className="p-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold flex items-center justify-center cursor-pointer"
-                    title="عرض وطباعة الفاتورة الضريبية ZATCA"
+                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer"
+                    title="الفاتورة الضريبية"
+                    aria-label="عرض الفاتورة الضريبية"
                   >
-                    <FileText className="w-3.5 h-3.5" />
+                    <FileText className="w-4 h-4" />
                   </button>
                 </div>
               </div>
@@ -494,118 +573,126 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           </div>
 
           {/* Desktop Orders Table */}
-          <div className="hidden md:block overflow-x-auto rounded-2xl border bg-white shadow-xs" style={{ borderColor: brand.neutralColor }}>
-            <table className="w-full text-xs text-right divide-y divide-stone-200">
-              <thead className="bg-slate-50 text-stone-700 font-bold">
+          <div
+            className="hidden md:block overflow-x-auto rounded-2xl border bg-white shadow-2xs"
+            style={{ borderColor: brand.neutralColor }}
+          >
+            <table className="w-full text-xs text-start divide-y divide-slate-200">
+              <thead className="bg-slate-50/90 text-slate-600 font-bold text-[11px]">
                 <tr>
-                  <th className="p-3">رقم الطلب</th>
-                  <th className="p-3">العميل والجوال</th>
-                  <th className="p-3">المدينة والعنوان</th>
-                  <th className="p-3">المنتجات المطلوبة</th>
-                  <th className="p-3">الإجمالي</th>
-                  <th className="p-3">حالة الطلب</th>
-                  <th className="p-3">ملاحظات الشحن / رقم البوليصة</th>
-                  <th className="p-3">إجراءات</th>
+                  <th className="px-4 py-3 text-start">رقم الطلب</th>
+                  <th className="px-4 py-3 text-start">العميل والجوال</th>
+                  <th className="px-4 py-3 text-start">المدينة والعنوان</th>
+                  <th className="px-4 py-3 text-start">المنتجات</th>
+                  <th className="px-4 py-3 text-start">الإجمالي والدفع</th>
+                  <th className="px-4 py-3 text-start">حالة الطلب</th>
+                  <th className="px-4 py-3 text-start">رقم البوليصة</th>
+                  <th className="px-4 py-3 text-start">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100">
+              <tbody className="divide-y divide-slate-100">
                 {filteredOrders.map((ord) => (
-                  <tr key={ord.id} className="hover:bg-stone-50 transition-colors">
-                    <td className="p-3 font-mono font-black text-[#2563EB]">
+                  <tr key={ord.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-4 py-3.5 font-mono font-black text-[#2563EB] whitespace-nowrap">
                       <div>#{ord.id}</div>
-                      <div className="text-[10px] font-normal text-stone-400">
+                      <div className="text-[10px] font-normal text-slate-400 mt-0.5">
                         {ord.timestamp}
                       </div>
                     </td>
-                    <td className="p-3">
-                      <div className="font-bold text-stone-900">{ord.customerName}</div>
-                      <div className="text-[11px] text-stone-500 font-mono" dir="ltr">
+                    <td className="px-4 py-3.5">
+                      <div className="font-bold text-slate-900">{ord.customerName}</div>
+                      <div className="text-[11px] text-slate-500 font-mono mt-0.5" dir="ltr">
                         {ord.customerPhone}
                       </div>
                     </td>
-                    <td className="p-3 max-w-xs text-stone-700">
+                    <td className="px-4 py-3.5 max-w-[200px] text-slate-700">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <strong>{ord.city}</strong>
+                        <strong className="font-bold">{ord.city}</strong>
                         {ord.deliveryType === 'pickup' && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                            استلام فرع 🏪
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px] inline-flex items-center gap-1">
+                            <Store className="w-2.5 h-2.5" />
+                            <span>استلام فرع</span>
                           </span>
                         )}
                       </div>
-                      <div className="text-stone-500 text-[11px] truncate">{ord.deliveryAddress}</div>
+                      <div className="text-slate-500 text-[11px] truncate mt-0.5">{ord.deliveryAddress}</div>
                     </td>
-                    <td className="p-3 max-w-xs truncate font-mono text-stone-600">
+                    <td className="px-4 py-3.5 max-w-[200px] truncate font-mono text-slate-600">
                       {ord.itemsSummary}
                     </td>
-                    <td className="p-3 font-black text-stone-900 font-mono">
-                      <div>{ord.grandTotal.toLocaleString('en-US')} {settings.currency}</div>
-                      <div className="text-[10px] font-normal text-stone-400">{ord.paymentMethod}</div>
+                    <td className="px-4 py-3.5 font-black text-slate-900 font-mono tabular-nums">
+                      <div>
+                        {ord.grandTotal.toLocaleString('en-US')} {settings.currency}
+                      </div>
+                      <div className="text-[10px] font-sans font-medium text-slate-400 mt-0.5">
+                        {ord.paymentMethod}
+                      </div>
                       {isBankTransferOrder(ord) && (
-                        <div className="mt-1 space-y-1 font-sans">
+                        <div className="mt-1.5 space-y-1.5 font-sans">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               isOrderPaid(ord)
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
                             }`}
                           >
-                            {isOrderPaid(ord) ? 'مدفوع - تم اعتماد الإيصال ✅' : 'بانتظار مراجعة الإيصال ⏳'}
+                            {isOrderPaid(ord) ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>تم اعتماد الإيصال</span>
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="w-3 h-3" />
+                                <span>بانتظار المراجعة</span>
+                              </>
+                            )}
                           </span>
                           <div className="flex items-center gap-1">
                             {ord.bankTransferReceiptUrl && (
                               <button
                                 type="button"
                                 onClick={() => setPreviewReceiptOrder(ord)}
-                                className="px-2 py-0.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded text-[10px] font-bold cursor-pointer"
+                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
                               >
-                                عرض الإيصال 📄
+                                <Eye className="w-3 h-3" />
+                                <span>الإيصال</span>
                               </button>
                             )}
                             {!isOrderPaid(ord) && (
                               <button
                                 type="button"
                                 onClick={() => onOrderStatusChange(ord.id, 'Paid')}
-                                className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                                className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[10px] font-bold cursor-pointer"
                               >
-                                تأكيد الدفع ✅
+                                اعتماد الدفع
                               </button>
                             )}
                           </div>
                         </div>
                       )}
                     </td>
-                    <td className="p-3">
+                    <td className="px-4 py-3.5">
                       <select
                         value={ord.status}
                         onChange={(e) => onOrderStatusChange(ord.id, e.target.value as OrderStatus)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border focus:outline-none ${
-                          ord.status === 'Delivered' || ord.status === 'Paid'
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : ord.status === 'Return Requested'
-                            ? 'bg-amber-50 text-amber-800 border-amber-300'
-                            : ord.status === 'Returned' || ord.status === 'Refunded'
-                            ? 'bg-purple-50 text-purple-800 border-purple-300'
-                            : ord.status === 'Out for Delivery'
-                            ? 'bg-blue-50 text-blue-800 border-blue-300'
-                            : ord.status === 'In Progress'
-                            ? 'bg-amber-50 text-amber-800 border-amber-300'
-                            : ord.status === 'Cancelled'
-                            ? 'bg-rose-50 text-rose-800 border-rose-300'
-                            : 'bg-stone-100 text-stone-800 border-stone-300'
-                        }`}
+                        aria-label={`حالة الطلب ${ord.id}`}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClasses(
+                          ord.status
+                        )}`}
                       >
                         <option value="Received">تم الاستلام</option>
-                        <option value="Paid">تم الدفع (مدفوع ✅)</option>
+                        <option value="Paid">تم الدفع</option>
                         <option value="In Progress">قيد التجهيز</option>
                         <option value="Out for Delivery">جاري التوصيل</option>
-                        <option value="Delivered">تم التوصيل بنجاح</option>
+                        <option value="Delivered">تم التوصيل</option>
                         <option value="Return Requested">طلب استرجاع</option>
                         <option value="Returned">تم الإرجاع</option>
                         <option value="Refunded">مسترد</option>
                         <option value="Cancelled">ملغي</option>
                       </select>
                     </td>
-                    <td className="p-3 min-w-[180px]">
+                    <td className="px-4 py-3.5 min-w-[170px]">
                       <input
                         type="text"
                         value={localTrackingNotes[ord.id] ?? ord.trackingNotes ?? ''}
@@ -614,13 +701,12 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') onCommitTrackingNote(ord.id);
                         }}
-                        placeholder="رقم البوليصة (يحفظ تلقائياً)..."
-                        className="w-full px-2.5 py-1.5 text-xs bg-stone-50 border rounded-lg focus:bg-white"
-                        style={{ borderColor: brand.neutralColor }}
+                        placeholder="رقم البوليصة..."
+                        className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-slate-300 focus:outline-none"
                       />
                     </td>
-                    <td className="p-3">
-                      <div className="flex items-center gap-1.5">
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => onDispatchToDriver(ord)}
@@ -629,11 +715,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                               ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
                               : 'bg-blue-50 hover:bg-blue-100 text-blue-700'
                           }`}
-                          title={
-                            isWhatsAppConnected
-                              ? 'إرسال تفاصيل الشحنة للمندوب تلقائياً في الخلفية عبر واتساب ⚡'
-                              : 'إرسال تفاصيل الشحنة للمندوب عبر واتساب (1-Tap Dispatch)'
-                          }
+                          title="إرسال تفاصيل الشحنة للمندوب عبر واتساب"
+                          aria-label="إرسال للمندوب"
                         >
                           <Truck className="w-4 h-4" />
                         </button>
@@ -642,31 +725,34 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                           onClick={() => onContactCustomerWhatsApp(ord)}
                           className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg transition-colors cursor-pointer"
                           title="مراسلة العميل عبر واتساب"
+                          aria-label="مراسلة العميل"
                         >
                           <MessageCircle className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => onSelectOrderDetail(ord)}
-                          className="p-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer"
-                          title="عرض تفاصيل الطلب والمنتجات"
+                          className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors cursor-pointer"
+                          title="عرض تفاصيل الطلب"
+                          aria-label="عرض تفاصيل الطلب"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenInvoice(ord, 'label')}
-                          className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1"
-                          title="طباعة ملصق الطرد / بوليصة الشحن للصقها على الكرتون (Shipping Label)"
+                          className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 rounded-lg transition-colors cursor-pointer"
+                          title="طباعة ملصق الطرد"
+                          aria-label="طباعة ملصق الطرد"
                         >
                           <Tag className="w-4 h-4 text-amber-700" />
-                          <span className="text-[10px] font-bold hidden xl:inline">ملصق الطرد</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenInvoice(ord, 'a4')}
-                          className="p-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer"
-                          title="عرض وطباعة الفاتورة الضريبية أو إيصال العميل (Receipt / Invoice)"
+                          className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors cursor-pointer"
+                          title="عرض وطباعة الفاتورة الضريبية"
+                          aria-label="عرض الفاتورة الضريبية"
                         >
                           <FileText className="w-4 h-4 text-emerald-600" />
                         </button>
@@ -682,20 +768,22 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
       {/* Bank Transfer Receipt Lightbox Modal */}
       {previewReceiptOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
           <div className="fixed inset-0" onClick={() => setPreviewReceiptOrder(null)} aria-hidden="true" />
-          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-stone-200 p-5 z-10 space-y-4">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-5 z-10 space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h4 className="text-sm font-bold text-stone-900">
+                <h4 className="text-sm font-bold text-slate-900">
                   إيصال التحويل البنكي — طلب #{previewReceiptOrder.id}
                 </h4>
-                <p className="text-xs text-stone-500">
-                  العميل: {previewReceiptOrder.customerName} • المبلغ: {previewReceiptOrder.grandTotal.toLocaleString('en-US')}{' '}
-                  {settings.currency}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  العميل: {previewReceiptOrder.customerName} • المبلغ:{' '}
+                  <span className="font-mono tabular-nums font-bold text-slate-700">
+                    {previewReceiptOrder.grandTotal.toLocaleString('en-US')} {settings.currency}
+                  </span>
                 </p>
                 {previewReceiptOrder.bankTransferSenderName && (
-                  <p className="text-[11px] text-stone-600 mt-0.5">
+                  <p className="text-[11px] text-slate-600 mt-0.5">
                     اسم المحوّل: <strong>{previewReceiptOrder.bankTransferSenderName}</strong>
                   </p>
                 )}
@@ -703,13 +791,14 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewReceiptOrder(null)}
-                className="w-8 h-8 rounded-full bg-stone-100 text-stone-600 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-stone-50 rounded-2xl border border-stone-200 p-3 max-h-[60vh] overflow-auto flex items-center justify-center">
+            <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 max-h-[60vh] overflow-auto flex items-center justify-center">
               {previewReceiptOrder.bankTransferReceiptUrl?.startsWith('data:image/') ||
               previewReceiptOrder.bankTransferReceiptUrl?.startsWith('http') ? (
                 <img
@@ -718,14 +807,14 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   className="max-w-full max-h-[52vh] object-contain rounded-xl"
                 />
               ) : (
-                <div className="text-center p-6 space-y-2 text-xs text-stone-600">
-                  <FileText className="w-8 h-8 text-stone-400 mx-auto" />
+                <div className="text-center p-6 space-y-2.5 text-xs text-slate-600">
+                  <FileText className="w-8 h-8 text-slate-400 mx-auto" />
                   <p>ملف إيصال مرفق ({previewReceiptOrder.bankTransferReceiptFileName || 'إيصال تحويل'})</p>
                   {previewReceiptOrder.bankTransferReceiptUrl && (
                     <a
                       href={previewReceiptOrder.bankTransferReceiptUrl}
                       download={previewReceiptOrder.bankTransferReceiptFileName || `receipt-${previewReceiptOrder.id}`}
-                      className="inline-block px-3 py-1.5 bg-stone-900 text-white rounded-lg font-bold"
+                      className="inline-block px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold transition-colors"
                     >
                       تحميل ملف الإيصال
                     </a>
@@ -745,17 +834,18 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>اعتماد الإيصال وتأكيد دفع الطلب الآن</span>
+                  <span>اعتماد الإيصال وتأكيد الدفع</span>
                 </button>
               ) : (
-                <div className="flex-1 py-2 px-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold text-center">
-                  تم اعتماد هذا الإيصال وتأكيد الدفع بنجاح ✅
+                <div className="flex-1 py-2.5 px-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold text-center flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>تم اعتماد الإيصال وتأكيد الدفع</span>
                 </div>
               )}
               <button
                 type="button"
                 onClick={() => setPreviewReceiptOrder(null)}
-                className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold cursor-pointer"
+                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
               >
                 إغلاق
               </button>

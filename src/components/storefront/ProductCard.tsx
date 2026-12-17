@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Product, StoreSettings, getProductUnitLabel } from '../../types/store';
-import { Plus, Check, Flame, Package, Eye } from 'lucide-react';
-import { getZatcaComplianceType } from '../../utils/zatca';
+import { Plus, Check, Flame, Package, Eye, Star } from 'lucide-react';
 import { getOptimizedImageUrl } from '../../utils/imageOptimizer';
 
 interface ProductCardProps {
@@ -20,6 +19,10 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
   isAddedJustNow,
 }) => {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [product.imageUrl]);
 
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
@@ -64,16 +67,16 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
   return (
     <div
       onClick={() => onSelectProduct(product)}
-      className="group relative bg-white rounded-xl sm:rounded-2xl overflow-hidden transition-all duration-200 flex flex-col cursor-pointer border hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] select-none"
-      style={{ 
+      className="group relative bg-white rounded-2xl overflow-hidden transition-all duration-200 flex flex-col cursor-pointer border hover:shadow-lg hover:shadow-slate-900/5 hover:-translate-y-0.5 active:scale-[0.99] select-none"
+      style={{
         borderColor: brand.neutralColor,
-        boxShadow: '0 2px 10px rgba(15,23,42,0.04)',
+        boxShadow: '0 1px 4px rgba(15,23,42,0.04)',
         contentVisibility: 'auto',
         containIntrinsicSize: '0 320px',
       }}
     >
       {/* Product Image Frame */}
-      <div className="relative aspect-square sm:aspect-4/3 w-full overflow-hidden bg-stone-100">
+      <div className="relative aspect-square sm:aspect-4/3 w-full overflow-hidden bg-slate-100">
         {!imgError && product.imageUrl ? (
           <img
             src={getOptimizedImageUrl(product.imageUrl, 400, 80)}
@@ -86,65 +89,74 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
             className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-stone-100 text-stone-400 gap-1 p-2 text-center">
-            <Package className="w-7 h-7 sm:w-8 sm:h-8 opacity-60" />
+          <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 gap-1.5 p-3 text-center">
+            <Package className="w-7 h-7 sm:w-8 sm:h-8 opacity-55" />
             <span className="text-[10px] sm:text-xs font-medium truncate max-w-full">{product.name}</span>
           </div>
         )}
 
-        {/* Top Badges */}
-        <div className="absolute top-2 right-2 flex flex-col gap-1 z-10 pointer-events-none">
-          {hasDiscount && (
-            <span 
-              className="text-white text-[10px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 rounded-md shadow-xs"
-              style={{ backgroundColor: brand.accentColor }}
+        {/* Top Start Badges (Discount & Low Stock) */}
+        {(hasDiscount || isLowStock) && (
+          <div className="absolute top-2 start-2 flex flex-col items-start gap-1 z-10 pointer-events-none">
+            {hasDiscount && (
+              <span
+                className="text-white text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-lg shadow-xs"
+                style={{ backgroundColor: brand.accentColor }}
+              >
+                خصم {discountPercent}%
+              </span>
+            )}
+            {isLowStock && (
+              <span className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-lg shadow-xs flex items-center gap-0.5">
+                <Flame className="w-2.5 h-2.5 shrink-0" />
+                <span>متبقي {product.stockQuantity}</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Top End Featured Badge */}
+        {product.featured && !isOutOfStock && (
+          <div className="absolute top-2 end-2 z-10 pointer-events-none">
+            <span
+              className="text-[10px] font-bold px-2 py-0.5 rounded-lg shadow-xs text-slate-900 border inline-flex items-center gap-1"
+              style={{ backgroundColor: brand.highlightColor, borderColor: 'rgba(0,0,0,0.06)' }}
             >
-              خصم {discountPercent}%
+              <Star className="w-2.5 h-2.5 fill-current" />
+              <span>مميز</span>
             </span>
-          )}
-          {product.featured && (
-            <span 
-              className="text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-md shadow-xs text-stone-900 border"
-              style={{ backgroundColor: brand.highlightColor, borderColor: 'rgba(0,0,0,0.05)' }}
-            >
-              مميز ★
-            </span>
-          )}
-          {isLowStock && (
-            <span className="bg-amber-500 text-white text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-md shadow-xs flex items-center gap-0.5">
-              <Flame className="w-2.5 h-2.5" />
-              <span>متبقي {product.stockQuantity}</span>
-            </span>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Stock status overlay */}
         {isOutOfStock && (
-          <div className="absolute inset-0 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-2">
-            <span className="bg-white text-stone-900 text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-lg border border-stone-200 shadow-sm">
+          <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-2">
+            <span className="bg-white text-slate-900 text-[11px] sm:text-xs font-bold px-3 py-1 rounded-xl border border-slate-200 shadow-sm">
               نفدت الكمية
             </span>
           </div>
         )}
 
         {/* Quick View hint on desktop hover */}
-        <div className="absolute bottom-2 inset-x-2 opacity-0 group-hover:opacity-100 transition-opacity hidden md:flex items-center justify-center gap-1.5 bg-stone-900/90 backdrop-blur-xs text-white text-xs py-1.5 rounded-lg">
-          <Eye className="w-3.5 h-3.5" style={{ color: brand.highlightColor }} />
-          <span>عرض التفاصيل</span>
-        </div>
+        {!isOutOfStock && (
+          <div className="absolute bottom-2 inset-x-2 opacity-0 group-hover:opacity-100 transition-opacity hidden md:flex items-center justify-center gap-1.5 bg-slate-900/85 backdrop-blur-xs text-white text-xs font-semibold py-1.5 rounded-xl">
+            <Eye className="w-3.5 h-3.5" style={{ color: brand.highlightColor }} />
+            <span>عرض التفاصيل</span>
+          </div>
+        )}
       </div>
 
       {/* Product Meta & Details */}
-      <div className="p-2.5 sm:p-3.5 flex flex-col flex-1 justify-between gap-2">
-        <div>
-          {/* Category as quiet unboxed text */}
-          <div className="text-[10px] sm:text-[11px] font-bold mb-0.5 truncate" style={{ color: brand.accentColor }}>
+      <div className="p-3 sm:p-3.5 flex flex-col flex-1 justify-between gap-2.5">
+        <div className="text-start">
+          {/* Category */}
+          <div className="text-[10px] sm:text-[11px] font-bold mb-1 truncate" style={{ color: brand.accentColor }}>
             {product.category}
           </div>
 
           {/* Product Name */}
-          <h3 
-            className="text-xs sm:text-sm font-bold line-clamp-2 leading-tight sm:leading-snug group-hover:opacity-85 transition-opacity min-h-[2rem] sm:min-h-[2.5rem]"
+          <h3
+            className="text-xs sm:text-sm font-bold line-clamp-2 leading-snug group-hover:opacity-85 transition-opacity min-h-[2.1rem] sm:min-h-[2.5rem]"
             style={{ color: brand.primaryColor }}
           >
             {product.name}
@@ -152,41 +164,41 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
         </div>
 
         {/* Price & Action row */}
-        <div className="pt-1.5 border-t flex items-center justify-between gap-1.5" style={{ borderColor: brand.neutralColor }}>
+        <div className="pt-2 border-t flex items-center justify-between gap-2" style={{ borderColor: brand.neutralColor }}>
           <div className="flex flex-col min-w-0">
             <div className="flex items-baseline gap-1">
               <span className="text-sm sm:text-base font-black font-mono tabular-nums leading-none" style={{ color: brand.primaryColor }}>
                 {currentPrice.toLocaleString('en-US')}
               </span>
-              <span className="text-[10px] sm:text-xs font-semibold text-stone-500">{settings.currency}</span>
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500">{settings.currency}</span>
             </div>
 
             {hasDiscount && (
-              <span className="text-[10px] text-stone-400 line-through leading-none mt-0.5">
+              <span className="text-[10px] text-slate-400 line-through font-mono tabular-nums leading-none mt-1">
                 {product.price.toLocaleString('en-US')}
               </span>
             )}
 
             {product.unit && product.unit !== 'piece' && (
-              <span className="text-[9px] sm:text-[10px] text-stone-500 truncate mt-0.5">
+              <span className="text-[10px] text-slate-500 truncate mt-0.5">
                 لكل {getProductUnitLabel(product.unit, product.unitLabel)}
               </span>
             )}
           </div>
 
-          {/* Quick Add Button (Optimized touch hitbox) */}
+          {/* Quick Add Button */}
           <button
             type="button"
             onClick={(e) => onQuickAdd(product, e)}
             disabled={isOutOfStock}
-            className={`w-9 h-9 sm:w-10 sm:h-10 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] rounded-lg sm:rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
               isAddedJustNow
                 ? 'bg-emerald-600 text-white'
                 : !isOutOfStock
-                ? 'text-white hover:opacity-90 active:scale-90 shadow-2xs'
-                : 'bg-stone-200 text-stone-400 cursor-not-allowed'
+                ? 'text-white hover:opacity-90 active:scale-90 shadow-xs'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed'
             }`}
-            style={{ backgroundColor: isAddedJustNow ? '#059669' : !isOutOfStock ? brand.accentColor : '#E5E7EB' }}
+            style={{ backgroundColor: isAddedJustNow ? '#059669' : !isOutOfStock ? brand.accentColor : '#E2E8F0' }}
             title={quickAddTooltip}
             aria-label={quickAddTooltip}
           >

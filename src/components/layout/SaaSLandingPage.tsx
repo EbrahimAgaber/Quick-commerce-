@@ -39,36 +39,38 @@ export const SaaSLandingPage: React.FC<SaaSLandingPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans" dir="rtl">
       {/* Top SaaS Navigation */}
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#0F172A] text-white flex items-center justify-center font-black text-lg shadow-sm">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#0F172A] text-white flex items-center justify-center font-black text-lg shadow-xs shrink-0">
               <Zap className="w-5 h-5 text-[#86EFAC]" />
             </div>
-            <div>
-              <span className="text-lg font-black tracking-tight text-[#0F172A] block leading-none">
+            <div className="min-w-0">
+              <span className="text-base sm:text-lg font-black tracking-tight text-[#0F172A] block leading-none truncate">
                 Quick E-Commerce
               </span>
-              <span className="text-[11px] text-slate-500 font-medium">
+              <span className="hidden sm:block text-[11px] text-slate-500 font-medium mt-0.5 truncate">
                 منصة إطلاق المتاجر الإلكترونية السريعة
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {onOpenCaptainPortal && (
               <button
+                type="button"
                 onClick={onOpenCaptainPortal}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer"
+                className="hidden md:flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 rounded-xl transition-colors cursor-pointer"
               >
                 <Truck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>دخول الكباتن 🚗</span>
+                <span>بوابة الكباتن</span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={onPreviewDemoStore}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-xl transition-colors cursor-pointer"
             >
               <ShoppingBag className="w-3.5 h-3.5 text-blue-600" />
               <span>معاينة المتجر</span>
@@ -76,8 +78,9 @@ export const SaaSLandingPage: React.FC<SaaSLandingPageProps> = ({
 
             {currentUser ? (
               <button
+                type="button"
                 onClick={onOpenDashboard}
-                className="flex items-center gap-2 px-4 py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white rounded-xl text-xs sm:text-sm font-bold shadow-sm transition-all active:scale-95 cursor-pointer"
+                className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-all active:scale-95 cursor-pointer"
               >
                 <LayoutDashboard className="w-4 h-4" />
                 <span>لوحة تحكم متجرك</span>
@@ -85,17 +88,19 @@ export const SaaSLandingPage: React.FC<SaaSLandingPageProps> = ({
             ) : (
               <>
                 <button
+                  type="button"
                   onClick={onOpenAuth}
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
                 >
                   <LogIn className="w-4 h-4 text-slate-500" />
                   <span>دخول التجار</span>
                 </button>
                 <button
+                  type="button"
                   onClick={onStartCreateStore}
-                  className="flex items-center gap-1.5 px-4 py-2.5 bg-[#0F172A] hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-sm transition-all active:scale-95 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 bg-[#0F172A] hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-all active:scale-95 cursor-pointer"
                 >
-                  <span>ابدأ متجرك مجاناً</span>
+                  <span>ابدأ مجاناً</span>
                   <ArrowLeft className="w-4 h-4 text-[#86EFAC]" />
                 </button>
               </>
@@ -164,12 +169,12 @@ export const SaaSLandingPage: React.FC<SaaSLandingPageProps> = ({
                       <Truck className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-extrabold text-sm text-emerald-950">
                           بوابة كباتن التوصيل | سجل واربح معنا
                         </span>
-                        <span className="text-[10px] bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded-full font-bold">
-                          انضم الآن 🚗
+                        <span className="text-[10px] bg-emerald-200/80 text-emerald-900 px-2 py-0.5 rounded-full font-bold">
+                          انضم الآن
                         </span>
                       </div>
                       <p className="text-xs text-emerald-800 mt-0.5 leading-relaxed">
