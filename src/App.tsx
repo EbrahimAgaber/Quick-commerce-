@@ -1207,19 +1207,23 @@ export default function App() {
 
       {/* Slim Shopper Preview Exit Banner (Only shown when owner actively toggled shopper preview) */}
       {isStoreOwner && isShopperPreviewOnly && (
-        <div className="bg-stone-900 text-white text-xs px-4 py-1.5 flex items-center justify-between z-50">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>وضع معاينة المتسوق (كما يراه عملاؤك تماماً)</span>
+        <div
+          data-testid="shopper-preview-banner"
+          className="bg-slate-950 text-slate-100 text-xs border-b border-white/10 z-50"
+        >
+          <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-11 flex items-center justify-between gap-3">
+            <span className="font-medium text-slate-200 truncate">
+              معاينة المتجر كمتسوق
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsShopperPreviewOnly(false)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <EyeOff className="w-3.5 h-3.5 shrink-0" />
+              <span>إنهاء المعاينة</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsShopperPreviewOnly(false)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold transition-colors cursor-pointer"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-            <span>إظهار أدوات الإدارة</span>
-          </button>
         </div>
       )}
 
