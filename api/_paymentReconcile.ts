@@ -155,41 +155,41 @@ export async function reconcileMoyasarPayment(options: {
         };
       }
 
-      // Check Currency: strictly SAR
-      if (payment.currency && payment.currency.toUpperCase() !== 'SAR') {
+      // Check Currency: strictly SAR (fail closed when missing)
+      if (!payment?.currency || String(payment.currency).toUpperCase() !== 'SAR') {
         return {
           success: false,
           status: 'error',
           orderId,
           paymentId,
           statusCode: 400,
-          error: 'Invalid payment currency. Only SAR is accepted.',
+          error: 'Invalid or missing payment currency. Only SAR is accepted.',
         };
       }
 
-      // Check metadata: orderId and storeId must match
-      const metaOrderId = payment.metadata?.orderId;
-      const metaStoreId = payment.metadata?.storeId;
+      // Check metadata: orderId and storeId must be present and match
+      const metaOrderId = payment.metadata?.orderId ? String(payment.metadata.orderId) : '';
+      const metaStoreId = payment.metadata?.storeId ? String(payment.metadata.storeId) : '';
 
-      if (metaOrderId && metaOrderId.toUpperCase() !== orderId.toUpperCase()) {
+      if (!metaOrderId || metaOrderId.toUpperCase() !== orderId.toUpperCase()) {
         return {
           success: false,
           status: 'error',
           orderId,
           paymentId,
           statusCode: 400,
-          error: 'Payment metadata orderId mismatch.',
+          error: 'Payment metadata orderId is missing or mismatched.',
         };
       }
 
-      if (metaStoreId && metaStoreId !== realStoreId && metaStoreId !== storeId) {
+      if (!metaStoreId || (metaStoreId !== realStoreId && metaStoreId !== storeId && metaStoreId !== storeSnap.data()?.slug)) {
         return {
           success: false,
           status: 'error',
           orderId,
           paymentId,
           statusCode: 400,
-          error: 'Payment metadata storeId mismatch.',
+          error: 'Payment metadata storeId is missing or mismatched.',
         };
       }
 
@@ -197,7 +197,7 @@ export async function reconcileMoyasarPayment(options: {
       const expectedAmountHalalas = Math.round(Number(orderData.grandTotal) * 100);
       const actualAmountHalalas = Number(payment.amount);
 
-      if (actualAmountHalalas !== expectedAmountHalalas) {
+      if (!Number.isFinite(actualAmountHalalas) || actualAmountHalalas !== expectedAmountHalalas) {
         return {
           success: false,
           status: 'error',
@@ -225,6 +225,17 @@ export async function reconcileMoyasarPayment(options: {
 
       // 2. Paid state: Atomic claim of paymentId to prevent one payment settling multiple orders
       if (pStatus === 'paid') {
+        if (['Cancelled', 'Refunded', 'Returned'].includes(orderData.status)) {
+          return {
+            success: false,
+            status: 'error',
+            orderId,
+            paymentId,
+            statusCode: 409,
+            error: `Cannot mark order in status "${orderData.status}" as Paid.`,
+          };
+        }
+
         const paymentClaimRef = db.collection('paymentClaims').doc(paymentId);
         const claimSnap = await transaction.get(paymentClaimRef);
 
@@ -257,6 +268,9 @@ export async function reconcileMoyasarPayment(options: {
           status: 'Paid',
           paymentStatus: 'paid',
           paymentId,
+          paymentProvider: 'moyasar',
+          paymentBrand: payment.source?.company || payment.source?.type || undefined,
+          paymentLast4: payment.source?.number ? String(payment.source.number).slice(-4) : undefined,
           paymentFee: payment.fee || 0,
           paidAt: payment.created_at || nowIso,
           trackingNotes: 'تم تأكيد الدفع الإلكتروني بنجاح وجاري تجهيز الشحنة.',
@@ -291,9 +305,9 @@ export async function reconcileMoyasarPayment(options: {
         const nowIso = new Date().toISOString();
         const updatePayload: Record<string, any> = {
           status: 'Payment Failed',
-          paymentStatus: pStatus,
+          paymentStatus: 'failed',
           paymentId,
-          trackingNotes: 'تعذر إتمام عملية الدفع الإلكتروني.',
+          trackingNotes: 'تعذر إتمام عملية الدفع الإلكتروني. تمت إعادة المخزون المحجوز.',
           updatedAt: nowIso,
         };
         transaction.update(orderRef, updatePayload);
@@ -316,7 +330,8 @@ export async function reconcileMoyasarPayment(options: {
           orderId,
           grandTotal: orderData.grandTotal,
           paymentId,
-        };
+          _shouldReleaseStock: true,
+        } as any;
       }
 
       // 4. Refunded state
@@ -357,6 +372,14 @@ export async function reconcileMoyasarPayment(options: {
         error: `Unhandled payment status: ${pStatus}`,
       };
     });
+
+    // Release reserved inventory idempotently after failed/voided payment commit
+    if ((txResult as any)?._shouldReleaseStock) {
+      await releaseOrderStock(realStoreId, orderId, 'payment_failed_reconcile').catch((err) => {
+        console.warn('Stock release after payment failure warning:', err);
+      });
+      delete (txResult as any)._shouldReleaseStock;
+    }
 
     return txResult;
   } catch (err: any) {

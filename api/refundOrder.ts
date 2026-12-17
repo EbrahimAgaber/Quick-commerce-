@@ -57,7 +57,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const orderData = orderSnap.data() || {};
-    const refundableStatuses = ['Paid', 'Delivered', 'Return Requested', 'Partially Refunded'];
+    const refundableStatuses = ['Paid', 'In Progress', 'Out for Delivery', 'Delivered', 'Return Requested', 'Partially Refunded'];
     if (!refundableStatuses.includes(orderData.status)) {
       return res.status(400).json({
         error: 'يمكن استرداد قيمة الطلبات المدفوعة، المستلمة، أو التي عليها طلب استرجاع فقط.',
@@ -65,11 +65,40 @@ export default async function handler(req: any, res: any) {
       });
     }
 
+    const grandTotalSar = Math.round(Number(orderData.grandTotal || 0) * 100) / 100;
+    const alreadyRefundedSar = Math.round(Math.max(0, Number(orderData.refundedAmount || 0)) * 100) / 100;
+    const remainingSar = Math.round(Math.max(0, grandTotalSar - alreadyRefundedSar) * 100) / 100;
+
+    if (remainingSar <= 0) {
+      return res.status(400).json({
+        error: 'تم استرداد كامل قيمة هذا الطلب مسبقاً.',
+        success: false,
+      });
+    }
+
+    const requestedSar =
+      amount !== undefined && amount !== null && amount !== ''
+        ? Math.round(Number(amount) * 100) / 100
+        : remainingSar;
+
+    if (!Number.isFinite(requestedSar) || requestedSar <= 0) {
+      return res.status(400).json({
+        error: 'مبلغ الاسترداد يجب أن يكون أكبر من صفر.',
+        success: false,
+      });
+    }
+
+    const refundAmountHalalas = Math.round(requestedSar * 100);
+    const remainingHalalas = Math.round(remainingSar * 100);
+    if (refundAmountHalalas > remainingHalalas) {
+      return res.status(400).json({
+        error: `مبلغ الاسترداد (${requestedSar} ر.س) يتجاوز الرصيد المتبقي القابل للاسترداد (${remainingSar} ر.س).`,
+        success: false,
+      });
+    }
+
     const paymentId = orderData.paymentId;
     const isElectronicPayment = Boolean(paymentId);
-
-    // Amount to refund in halalas (if not specified, full refund)
-    const refundAmountHalalas = amount ? Math.round(Number(amount) * 100) : Math.round(orderData.grandTotal * 100);
     let refundResultId = `manual_refund_${Date.now()}`;
 
     // If electronic payment ID exists, trigger gateway refund via Moyasar
@@ -114,37 +143,59 @@ export default async function handler(req: any, res: any) {
       refundResultId = refundResult.id || refundResultId;
     }
 
-    const isFullRefund = refundAmountHalalas >= Math.round(orderData.grandTotal * 100);
-    const newStatus = isFullRefund ? 'Refunded' : 'Partially Refunded';
     const nowIso = new Date().toISOString();
+    const txOutcome = await db.runTransaction(async (transaction: any) => {
+      const freshSnap = await transaction.get(orderRef);
+      const freshData = freshSnap.data() || {};
+      const freshAlready = Math.round(Math.max(0, Number(freshData.refundedAmount || 0)) * 100) / 100;
+      const freshGrand = Math.round(Number(freshData.grandTotal || 0) * 100) / 100;
+      const freshRemainingHalalas = Math.round(Math.max(0, freshGrand - freshAlready) * 100);
+      if (refundAmountHalalas > freshRemainingHalalas) {
+        throw new Error('تجاوز الرصيد المتبقي للاسترداد بسبب عملية متزامنة.');
+      }
 
-    await orderRef.update({
-      status: newStatus,
-      returnStatus: 'completed',
-      refundedAmount: (orderData.refundedAmount || 0) + refundAmountHalalas / 100,
-      refundReason: reason || '',
-      refundedAt: nowIso,
-      updatedAt: nowIso,
-    });
+      const cumulativeRefunded = Math.round((freshAlready + requestedSar) * 100) / 100;
+      const isFullRefund = Math.round(cumulativeRefunded * 100) >= Math.round(freshGrand * 100);
+      const newStatus = isFullRefund ? 'Refunded' : 'Partially Refunded';
+      const newPaymentStatus = isFullRefund ? 'refunded' : 'partially_refunded';
+      const prevHistory = Array.isArray(freshData.refundHistory) ? freshData.refundHistory : [];
+      const nextHistory = [
+        ...prevHistory,
+        { id: refundResultId, amount: requestedSar, reason: reason || '', createdAt: nowIso },
+      ];
 
-    // Record in immutable refunds subcollection
-    const refundDocRef = orderRef.collection('refunds').doc();
-    await refundDocRef.set({
-      id: refundResultId,
-      amountHalalas: refundAmountHalalas,
-      amountSar: refundAmountHalalas / 100,
-      reason: reason || '',
-      paymentMethod: orderData.paymentMethod || 'Manual / Cash',
-      createdAt: nowIso,
+      transaction.update(orderRef, {
+        status: newStatus,
+        paymentStatus: newPaymentStatus,
+        returnStatus: 'completed',
+        refundedAmount: cumulativeRefunded,
+        refundReason: reason || '',
+        refundedAt: nowIso,
+        refundHistory: nextHistory,
+        updatedAt: nowIso,
+      });
+
+      const refundDocRef = orderRef.collection('refunds').doc();
+      transaction.set(refundDocRef, {
+        id: refundResultId,
+        amountHalalas: refundAmountHalalas,
+        amountSar: requestedSar,
+        reason: reason || '',
+        paymentMethod: freshData.paymentMethod || 'Manual / Cash',
+        createdAt: nowIso,
+      });
+
+      return { newStatus, newPaymentStatus, cumulativeRefunded };
     });
 
     // Synchronize minimal public tracking projection
     try {
       const trackingRef = db.collection('tracking').doc(orderId);
       await trackingRef.update({
-        status: newStatus,
+        status: txOutcome.newStatus,
+        paymentStatus: txOutcome.newPaymentStatus,
         returnStatus: 'completed',
-        trackingNotes: `تم استرداد المبلغ (${refundAmountHalalas / 100} ريال) بنجاح.`,
+        trackingNotes: `تم استرداد المبلغ (${requestedSar} ريال) بنجاح.`,
         updatedAt: nowIso,
       });
     } catch (trackErr) {
@@ -153,8 +204,10 @@ export default async function handler(req: any, res: any) {
 
     return res.status(200).json({
       success: true,
-      status: newStatus,
-      refundedAmount: refundAmountHalalas / 100,
+      status: txOutcome.newStatus,
+      paymentStatus: txOutcome.newPaymentStatus,
+      refundedAmount: requestedSar,
+      cumulativeRefundedAmount: txOutcome.cumulativeRefunded,
       orderId,
     });
   } catch (err: any) {

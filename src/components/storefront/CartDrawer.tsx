@@ -129,16 +129,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         const data = await res.json();
         if (data.valid) {
           const promo: PromoCode = {
-            code: data.code || code,
-            type: data.type || 'fixed',
-            value: Number(data.value) || 0,
+            code: data.promoCode || data.code || code,
+            type: data.discountType || data.type || 'fixed',
+            value: Number(data.discountValue ?? data.value) || 0,
             active: true,
             minOrderAmount: data.minOrderAmount,
           };
           onApplyPromo(promo);
           return;
         } else {
-          setCouponError(data.message || 'كود الخصم غير صحيح أو منتهي الصلاحية.');
+          setCouponError(data.error || data.message || 'كود الخصم غير صحيح أو منتهي الصلاحية.');
           onApplyPromo(null);
           return;
         }

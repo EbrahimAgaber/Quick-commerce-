@@ -130,14 +130,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="text-stone-200 px-3 sm:px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-b overflow-x-auto scrollbar-none"
           style={{ backgroundColor: brand.primaryColor, borderColor: 'rgba(255,255,255,0.1)' }}
         >
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="flex items-center gap-1.5">
-              <span 
-                className="inline-block w-2 h-2 rounded-full animate-pulse shrink-0"
-                style={{ backgroundColor: brand.highlightColor || '#86EFAC' }}
-              />
-              <span className="font-bold text-white text-[11px] sm:text-xs whitespace-nowrap">لوحة التاجر</span>
-            </div>
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <span className="hidden sm:inline font-bold text-white text-xs whitespace-nowrap">لوحة التاجر</span>
 
             {/* Store Switcher Dropdown - Shows ONLY this merchant's own stores */}
             <div className="relative">
@@ -146,7 +140,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors font-medium text-[11px] sm:text-xs cursor-pointer whitespace-nowrap"
               >
                 <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5" style={{ color: brand.highlightColor || '#86EFAC' }} />
-                <span className="max-w-[100px] sm:max-w-[160px] truncate">{settings.storeName}</span>
+                <span className="max-w-[78px] sm:max-w-[160px] truncate">{settings.storeName}</span>
                 <ChevronDown className="w-3 h-3 text-stone-300" />
               </button>
 
@@ -342,15 +336,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               </div>
               <div className="min-w-0">
-                <h1 
-                  className="text-sm sm:text-lg font-black tracking-tight leading-tight truncate" 
+                <h1
+                  className="text-sm sm:text-base font-black tracking-tight leading-tight truncate"
                   style={{ color: brand.primaryColor }}
                 >
                   {settings.storeName}
                 </h1>
-                {settings.tagline && (
-                  <p className="text-[11px] sm:text-xs text-stone-500 truncate max-w-[140px] sm:max-w-xs font-medium">
-                    {settings.tagline}
+                {settings.storeSubtitle && (
+                  <p className="hidden sm:block text-[11px] text-stone-500 truncate max-w-[200px] font-medium">
+                    {settings.storeSubtitle}
                   </p>
                 )}
               </div>
@@ -445,7 +439,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-label="سلة المشتريات"
               >
                 <ShoppingBag className="w-4.5 h-4.5" style={{ color: brand.highlightColor || '#86EFAC' }} />
-                <span className="text-xs font-mono font-bold text-white whitespace-nowrap">
+                <span className="text-xs font-mono tabular-nums font-bold text-white whitespace-nowrap">
                   {cartTotal > 0 ? `${cartTotal.toLocaleString('en-US')}` : '0'}
                   <span className="text-[10px] mr-0.5 font-sans">{settings.currency}</span>
                 </span>

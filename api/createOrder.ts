@@ -362,15 +362,20 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      // 6. Server-side Shipping Fee Calculation
+      // 6. Server-side Shipping Fee Calculation (consistent with frontend & pickup rules)
+      const isPickup = customer.deliveryType === 'pickup';
+      const discountedSubtotal = Math.round(Math.max(0, subtotal - discountAmount) * 100) / 100;
       const freeShippingThreshold = Number(settings.freeShippingThreshold) || 0;
-      const standardShippingRate = Number(settings.standardShippingRate) || 0;
-      const qualifiesForFreeShipping = freeShippingThreshold > 0 && subtotal >= freeShippingThreshold;
-      const shippingFee = qualifiesForFreeShipping ? 0 : standardShippingRate;
+      const standardShippingRate =
+        typeof settings.shippingFee === 'number'
+          ? Number(settings.shippingFee)
+          : Number(settings.standardShippingRate) || 0;
+      const qualifiesForFreeShipping =
+        !isPickup && freeShippingThreshold > 0 && discountedSubtotal >= freeShippingThreshold;
+      const shippingFee = isPickup ? 0 : qualifiesForFreeShipping ? 0 : standardShippingRate;
 
       // 7. Calculate Grand Total
-      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
-      const grandTotal = discountedSubtotal + shippingFee;
+      const grandTotal = Math.round((discountedSubtotal + shippingFee) * 100) / 100;
 
       // 8. Generate Unique Order ID with Collision Check
       let orderId = '';
@@ -398,6 +403,11 @@ export default async function handler(req: any, res: any) {
       const isOnlinePayment = ['card', 'apple_pay', 'stc_pay'].includes(paymentMethod);
       const isBankTransfer = paymentMethod === 'bank_transfer';
       const initialStatus = isOnlinePayment ? 'Pending Payment' : 'Received';
+      const initialPaymentStatus = isBankTransfer
+        ? 'pending_receipt_review'
+        : isOnlinePayment
+        ? 'pending_payment'
+        : 'cash_on_delivery';
 
       const itemsSummary = verifiedOrderItems
         .map((i) => `${i.quantity}x ${i.name}${i.variant ? ` (${i.variant})` : ''} - ${i.price * i.quantity} ${settings.currency || 'ر.س'}`)
@@ -432,11 +442,13 @@ export default async function handler(req: any, res: any) {
         deliveryPin,
         customerName: customer.name.trim(),
         customerPhone: cleanPhone,
-        city: customer.city.trim(),
-        deliveryAddress: customer.address.trim(),
+        city: isPickup ? settings.city || customer.city.trim() : customer.city.trim(),
+        deliveryAddress: isPickup
+          ? settings.storePickupAddress || 'استلام مباشر من مقر المتجر'
+          : customer.address.trim(),
         landmarkNotes: customer.landmark?.trim() || '',
         paymentMethod,
-        paymentStatus: isBankTransfer ? 'pending_receipt_review' : 'pending_payment',
+        paymentStatus: initialPaymentStatus,
         bankTransferReceiptUrl: isBankTransfer ? bankTransferReceiptUrl?.trim() || '' : null,
         bankTransferReceiptFileName: isBankTransfer ? bankTransferReceiptFileName?.trim() || '' : null,
         bankTransferSenderName: isBankTransfer ? bankTransferSenderName?.trim() || '' : null,
