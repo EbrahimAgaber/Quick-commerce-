@@ -84,7 +84,14 @@ export class PaylinkGateway {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`Paylink authentication failed (${res.status}): ${errText || res.statusText}`);
+      let detail = res.statusText;
+      try {
+        const parsed = JSON.parse(errText);
+        detail = parsed.detail || parsed.title || parsed.message || errText || res.statusText;
+      } catch {
+        if (errText) detail = errText.slice(0, 200);
+      }
+      throw new Error(`Paylink authentication failed (${res.status}): ${detail}`);
     }
 
     const data = await res.json();
@@ -166,13 +173,26 @@ export class PaylinkGateway {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      let detail = res.statusText;
+      try {
+        const parsed = JSON.parse(errText);
+        detail = parsed.detail || parsed.title || parsed.message || errText || res.statusText;
+      } catch {
+        if (errText) detail = errText.slice(0, 200);
+      }
       return {
         success: false,
-        error: `Paylink invoice creation failed (${res.status}): ${errText || res.statusText}`,
+        error: `Paylink invoice creation failed (${res.status}): ${detail}`,
       };
     }
 
     const data = await res.json();
+    if (!data?.url || !data?.transactionNo) {
+      return {
+        success: false,
+        error: 'Paylink did not return a valid payment checkout URL.',
+      };
+    }
     return {
       success: true,
       transactionNo: data.transactionNo,

@@ -1,8 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { Order, StoreSettings } from '../../types/store';
-import { CheckCircle2, MessageCircle, Copy, Check, PackageCheck, Sparkles, X, FileText, KeyRound, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Copy, Check, PackageCheck, Sparkles, X, FileText, ShieldCheck, Building2, AlertCircle } from 'lucide-react';
 import { buildWhatsAppInvoiceMessage, createWhatsAppUrl, getOrderDeliveryPin } from '../../utils/whatsappInvoice';
 import { InvoiceModal } from './InvoiceModal';
+
+function isConfiguredBankIban(iban?: string): boolean {
+  const clean = (iban || '').replace(/\s+/g, '').trim().toUpperCase();
+  if (!clean) return false;
+  if (/^SA0+$/.test(clean) || /^0+$/.test(clean)) return false;
+  return clean.length >= 12;
+}
+
+function formatIbanDisplay(iban: string): string {
+  const clean = iban.replace(/\s+/g, '').trim().toUpperCase();
+  return clean.replace(/(.{4})(?=.)/g, '$1 ');
+}
 
 interface OrderSuccessModalProps {
   order: Order | null;
@@ -19,6 +31,7 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedIban, setCopiedIban] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
 
   const brand = settings.brandTheme || {
@@ -35,6 +48,22 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   }, [onClose]);
 
   if (!order) return null;
+
+  const isBankTransferOrder =
+    (order.paymentMethod || '').toLowerCase().includes('bank') ||
+    (order.paymentMethod || '').includes('تحويل') ||
+    (order.paymentMethod || '').includes('بنكي') ||
+    order.paymentStatus === 'pending_receipt_review';
+  const rawBankIban = (settings.bankDetails?.iban || '').trim();
+  const hasValidBankIban = isConfiguredBankIban(rawBankIban);
+
+  const handleCopyIban = () => {
+    if (!hasValidBankIban) return;
+    const clean = rawBankIban.replace(/\s+/g, '').toUpperCase();
+    navigator.clipboard?.writeText(clean).catch(() => {});
+    setCopiedIban(true);
+    setTimeout(() => setCopiedIban(false), 2000);
+  };
 
   const handleCopyInvoice = () => {
     const text = buildWhatsAppInvoiceMessage(order, settings, order.storeSlug || settings.storeSlug);
@@ -125,6 +154,78 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
             احفظ هذا الرقم لتتبع مسار شحنتك في أي وقت
           </p>
         </div>
+
+        {/* Bank Transfer IBAN Card (shown for bank transfer orders) */}
+        {isBankTransferOrder && (
+          <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-right space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-extrabold text-indigo-950">
+                <Building2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>بيانات التحويل البنكي للمتجر</span>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900 font-bold text-[10px] font-mono">
+                {order.grandTotal.toLocaleString('en-US')} {settings.currency}
+              </span>
+            </div>
+
+            {hasValidBankIban ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <div className="bg-white/90 px-2.5 py-1.5 rounded-xl border border-indigo-100">
+                    <span className="text-stone-400 block text-[10px]">البنك</span>
+                    <span className="font-bold text-stone-900">
+                      {settings.bankDetails?.bankName?.trim() || 'الحساب البنكي للمتجر'}
+                    </span>
+                  </div>
+                  <div className="bg-white/90 px-2.5 py-1.5 rounded-xl border border-indigo-100">
+                    <span className="text-stone-400 block text-[10px]">المستفيد</span>
+                    <span className="font-bold text-stone-900">
+                      {settings.bankDetails?.accountHolder?.trim() || settings.storeName}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white border border-indigo-200 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-indigo-700">رقم الآيبان (IBAN)</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyIban}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        copiedIban
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                      }`}
+                    >
+                      {copiedIban ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>نسخ الآيبان</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <code
+                    className="block font-mono font-black text-xs text-stone-950 bg-stone-50 px-2 py-1.5 rounded-lg border border-stone-200 text-center select-all break-all"
+                    dir="ltr"
+                  >
+                    {formatIbanDisplay(rawBankIban)}
+                  </code>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>لم يتم تسجيل رقم الآيبان في إعدادات المتجر بعد — يرجى التواصل مع المتجر عبر الواتساب أدناه.</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Delivery Confirmation PIN Card */}
         <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200/90 text-center space-y-1.5 shadow-sm">
