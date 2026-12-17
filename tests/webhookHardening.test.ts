@@ -5,6 +5,13 @@ const mockFirestoreData: Record<string, any> = {};
 vi.mock('../api/_security', () => ({
   handleCors: vi.fn(() => true),
   checkRateLimit: vi.fn(() => true),
+  evaluateRateLimit: vi.fn(async () => ({
+    allowed: true,
+    remaining: 59,
+    limit: 60,
+    resetAt: Date.now() + 600_000,
+  })),
+  setRateLimitHeaders: vi.fn(),
   getClientIp: vi.fn(() => '127.0.0.1'),
 }));
 
