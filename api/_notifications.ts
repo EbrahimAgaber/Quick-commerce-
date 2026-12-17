@@ -1,4 +1,5 @@
 import { generateWebhookSignature } from './_security';
+import { getAdminFirestore, hasFirebaseAdminCredentials } from './_firebaseAdmin';
 
 export interface ServerNotificationResult {
   telegramSent: boolean;
@@ -52,19 +53,59 @@ export async function dispatchServerOrderNotifications(
     errors: [],
   };
 
+  // Resolve private notification secrets (telegramBotToken, telegramChatId, notificationWebhookUrl)
+  // if they were stripped from public store settings and stored under /stores/{storeId}/private/*
+  let resolvedSettings = { ...(settings || {}) };
+  if (
+    order?.storeId &&
+    hasFirebaseAdminCredentials() &&
+    (!resolvedSettings.telegramBotToken || !resolvedSettings.notificationWebhookUrl)
+  ) {
+    try {
+      const db = getAdminFirestore();
+      const storeRef = db.collection('stores').doc(order.storeId);
+      const [privNotifSnap, privConfigSnap] = await Promise.all([
+        storeRef.collection('private').doc('notifications').get(),
+        storeRef.collection('private').doc('config').get(),
+      ]);
+      const notifData = privNotifSnap.exists ? privNotifSnap.data() || {} : {};
+      const configData = privConfigSnap.exists ? privConfigSnap.data() || {} : {};
+      resolvedSettings = {
+        ...resolvedSettings,
+        telegramBotToken:
+          resolvedSettings.telegramBotToken ||
+          notifData.telegramBotToken ||
+          configData.telegramBotToken ||
+          '',
+        telegramChatId:
+          resolvedSettings.telegramChatId ||
+          notifData.telegramChatId ||
+          configData.telegramChatId ||
+          '',
+        notificationWebhookUrl:
+          resolvedSettings.notificationWebhookUrl ||
+          notifData.notificationWebhookUrl ||
+          configData.notificationWebhookUrl ||
+          '',
+      };
+    } catch (err) {
+      // Ignore private lookup failure and proceed with provided settings
+    }
+  }
+
   const tasks: Promise<void>[] = [];
 
   // 1. Telegram Bot Dispatch
-  if (settings.telegramBotToken?.trim() && settings.telegramChatId?.trim()) {
+  if (resolvedSettings.telegramBotToken?.trim() && resolvedSettings.telegramChatId?.trim()) {
     const telegramPromise = (async () => {
       try {
-        const text = buildTelegramOrderMessage(order, settings);
-        const url = `https://api.telegram.org/bot${settings.telegramBotToken.trim()}/sendMessage`;
+        const text = buildTelegramOrderMessage(order, resolvedSettings);
+        const url = `https://api.telegram.org/bot${resolvedSettings.telegramBotToken.trim()}/sendMessage`;
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            chat_id: settings.telegramChatId.trim(),
+            chat_id: resolvedSettings.telegramChatId.trim(),
             text,
             parse_mode: 'Markdown',
           }),
@@ -84,7 +125,7 @@ export async function dispatchServerOrderNotifications(
   }
 
   // 2. Outbound Merchant Webhook Dispatch with HMAC-SHA256 Signature
-  if (settings.notificationWebhookUrl?.trim()) {
+  if (resolvedSettings.notificationWebhookUrl?.trim()) {
     const webhookPromise = (async () => {
       try {
         const payload = JSON.stringify({
@@ -95,10 +136,14 @@ export async function dispatchServerOrderNotifications(
           order,
         });
 
-        const secret = webhookSecret || process.env.WEBHOOK_SIGNING_SECRET || 'quick-ecom-secret';
+        const secret = webhookSecret || process.env.WEBHOOK_SIGNING_SECRET || '';
+        if (!secret) {
+          result.errors.push('WEBHOOK_SIGNING_SECRET is not configured; outbound webhook dispatch skipped.');
+          return;
+        }
         const { header, timestamp } = generateWebhookSignature(secret, payload);
 
-        const res = await fetch(settings.notificationWebhookUrl.trim(), {
+        const res = await fetch(resolvedSettings.notificationWebhookUrl.trim(), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

@@ -202,12 +202,28 @@ export function setRateLimitHeaders(res: any, result: RateLimitResult): void {
 
 /**
  * Handles CORS headers safely.
- * Returns true if request is allowed, or false if origin is forbidden.
+ * Returns true if request is allowed, or false if origin is forbidden or preflight was handled.
+ * Callers MUST check `if (res.writableEnded || res.headersSent || (res as any)._corsPreflightHandled) return;`
+ * before sending a 403 response so OPTIONS preflight never double-sends headers.
  */
-export function handleCors(req: any, res: any): boolean {
+export function handleCors(
+  req: any,
+  res: any,
+  options?: { allowServerToServer?: boolean }
+): boolean {
   const allowedOriginEnv = process.env.ALLOWED_ORIGIN;
   const isProduction = process.env.NODE_ENV === 'production';
   const requestOrigin = req.headers?.origin || req.headers?.Origin;
+
+  // Server-to-server endpoints (webhooks, cron jobs, health canaries) do not send a browser Origin header.
+  if (options?.allowServerToServer && !requestOrigin) {
+    if (req.method === 'OPTIONS') {
+      res._corsPreflightHandled = true;
+      res.status(200).end();
+      return false;
+    }
+    return true;
+  }
 
   if (isProduction && !allowedOriginEnv) {
     // Fail closed in production if ALLOWED_ORIGIN is not configured
@@ -239,6 +255,7 @@ export function handleCors(req: any, res: any): boolean {
   res.setHeader('Access-Control-Max-Age', '86400');
 
   if (req.method === 'OPTIONS') {
+    res._corsPreflightHandled = true;
     res.status(200).end();
     return false; // Handled preflight
   }

@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   ],
   bankDetails: {
     bankName: 'مصرف الراجحي / البنك الأهلي',
-    iban: 'SA0000000000000000000000',
+    iban: '',
     accountHolder: 'متجر أورورا للتجزئة الحديثة',
   },
   orderNotificationEmail: 'orders@aurorastore.com',

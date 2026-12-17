@@ -8,7 +8,8 @@ import { CarrierService } from '../src/services/carrierService';
  * for uptime monitoring (e.g. Datadog, UptimeRobot, Google Cloud Monitoring).
  */
 export default async function handler(req: any, res: any) {
-  if (!handleCors(req, res)) {
+  if (!handleCors(req, res, { allowServerToServer: true })) {
+    if (res.writableEnded || res.headersSent || (res as any)._corsPreflightHandled) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 

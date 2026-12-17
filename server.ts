@@ -20,6 +20,14 @@ import validatePromoHandler from './api/validatePromo';
 import createPaylinkInvoiceHandler from './api/createPaylinkInvoice';
 import verifyPaylinkPaymentHandler from './api/verifyPaylinkPayment';
 import paylinkWebhookHandler from './api/paylinkWebhook';
+import verifyPaymentHandler from './api/verifyPayment';
+import moyasarWebhookHandler from './api/moyasarWebhook';
+import refundOrderHandler from './api/refundOrder';
+import createShipmentHandler from './api/createShipment';
+import generateHandler from './api/generate';
+import healthHandler from './api/health';
+import anonymizeCustomerDataHandler from './api/anonymizeCustomerData';
+import releaseExpiredOrdersHandler from './api/releaseExpiredOrders';
 import { hasFirebaseAdminCredentials } from './api/_firebaseAdmin';
 import { generateOrderId, generateDeliveryPin } from './src/utils/whatsappInvoice';
 import { getZatcaComplianceType, calculateVatBreakdown } from './src/utils/zatca';
@@ -683,6 +691,8 @@ export async function handleLocalStoreApiRequest(
 
       const vRes: any = {
         statusCode: 200,
+        writableEnded: false,
+        headersSent: false,
         setHeader: (key: string, value: any) => {
           if (!ended) res.setHeader(key, value);
           return vRes;
@@ -694,6 +704,8 @@ export async function handleLocalStoreApiRequest(
         json: (data: any) => {
           if (ended) return vRes;
           ended = true;
+          vRes.writableEnded = true;
+          vRes.headersSent = true;
           const payload = JSON.stringify(data);
           vRes.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.writeHead(vRes.statusCode);
@@ -703,6 +715,8 @@ export async function handleLocalStoreApiRequest(
         send: (data: any) => {
           if (ended) return vRes;
           ended = true;
+          vRes.writableEnded = true;
+          vRes.headersSent = true;
           res.writeHead(vRes.statusCode);
           res.end(typeof data === 'string' ? data : JSON.stringify(data));
           return vRes;
@@ -710,6 +724,8 @@ export async function handleLocalStoreApiRequest(
         end: (data?: any) => {
           if (ended) return vRes;
           ended = true;
+          vRes.writableEnded = true;
+          vRes.headersSent = true;
           res.writeHead(vRes.statusCode);
           res.end(data);
           return vRes;
@@ -1288,6 +1304,32 @@ export async function handleLocalStoreApiRequest(
     }
 
     sendJson(res, 200, { status: 'success' });
+    return true;
+  }
+
+  // 21. Vercel-parity API routes wired directly through adaptVercelHandler
+  const vercelParityRoutes: Record<string, (vReq: any, vRes: any) => Promise<any> | any> = {
+    '/api/verifyPayment': verifyPaymentHandler,
+    '/api/moyasarWebhook': moyasarWebhookHandler,
+    '/api/refundOrder': refundOrderHandler,
+    '/api/createShipment': createShipmentHandler,
+    '/api/generate': generateHandler,
+    '/api/health': healthHandler,
+    '/api/anonymizeCustomerData': anonymizeCustomerDataHandler,
+    '/api/releaseExpiredOrders': releaseExpiredOrdersHandler,
+  };
+
+  const parityHandler = vercelParityRoutes[pathname];
+  if (parityHandler) {
+    let parsedBody: any = {};
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+      try {
+        const raw = await readRequestBody(req);
+        parsedBody = JSON.parse(raw || '{}');
+      } catch {}
+    }
+    const runner = adaptVercelHandler(parityHandler);
+    await runner(parsedBody);
     return true;
   }
 
