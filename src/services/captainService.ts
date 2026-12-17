@@ -8,6 +8,17 @@ const CAPTAINS_STORAGE_KEY = 'quick_ecommerce_captains_v2';
 const ACTIVE_CAPTAIN_SESSION_KEY = 'quick_active_captain_id';
 export const DEFAULT_PLATFORM_FEE_PERCENT = 2.0; // Standard 2% platform commission (1% - 2.5% customizable)
 
+function isNodeTestEnvironment(): boolean {
+  return Boolean(
+    (typeof process !== 'undefined' &&
+      (process.env?.NODE_ENV === 'test' ||
+        process.env?.VITEST === 'true' ||
+        Boolean(process.env?.VITEST))) ||
+      typeof (globalThis as any).__vitest_worker__ !== 'undefined' ||
+      typeof (globalThis as any).vi !== 'undefined'
+  );
+}
+
 // 100% Dynamic: No hardcoded demo drivers
 const DEFAULT_CAPTAINS: DeliveryCaptain[] = [];
 
@@ -44,7 +55,7 @@ export class CaptainService {
    */
   static async fetchCaptainsFromCloud(): Promise<DeliveryCaptain[]> {
     const localList = this.getAllCaptains();
-    if (!isFirebaseConfigured || typeof window === 'undefined') {
+    if (!isFirebaseConfigured || typeof window === 'undefined' || isNodeTestEnvironment()) {
       return localList;
     }
 
@@ -177,7 +188,7 @@ export class CaptainService {
     this.setActiveSessionCaptain(newCaptain.id);
 
     // Save to Firestore if connected
-    if (isFirebaseConfigured && typeof window !== 'undefined') {
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const docRef = doc(db, 'captains', newCaptain.id);
         await setDoc(docRef, newCaptain);
@@ -242,7 +253,7 @@ export class CaptainService {
     this.setActiveSessionCaptain(captain.id);
 
     // Sync to Firestore
-    if (isFirebaseConfigured && typeof window !== 'undefined') {
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const docRef = doc(db, 'captains', captain.id);
         updateDoc(docRef, {
@@ -293,7 +304,7 @@ export class CaptainService {
     this.saveAllCaptains(all);
 
     // Sync to Firestore
-    if (isFirebaseConfigured && typeof window !== 'undefined') {
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const docRef = doc(db, 'captains', captain.id);
         updateDoc(docRef, {
@@ -393,7 +404,7 @@ export class CaptainService {
     this.saveAllCaptains(all);
 
     // Sync to Firestore
-    if (isFirebaseConfigured && typeof window !== 'undefined') {
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const docRef = doc(db, 'captains', captain.id);
         updateDoc(docRef, {
@@ -448,7 +459,7 @@ export class CaptainService {
     all[idx] = captain;
     this.saveAllCaptains(all);
 
-    if (isFirebaseConfigured && typeof window !== 'undefined') {
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const docRef = doc(db, 'captains', captain.id);
         updateDoc(docRef, {
