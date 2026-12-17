@@ -27,7 +27,6 @@ import { isPlatformSuperOwner } from './utils/security';
 import { Navbar, AppViewMode, DevicePreviewMode } from './components/layout/Navbar';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { AnnouncementBar } from './components/layout/AnnouncementBar';
-import { HeroBanner } from './components/storefront/HeroBanner';
 import { CategoryFilter } from './components/storefront/CategoryFilter';
 import { ProductGrid } from './components/storefront/ProductGrid';
 import { ProductModal } from './components/storefront/ProductModal';
@@ -1333,21 +1332,7 @@ export default function App() {
                   <div className="w-10 h-1 bg-stone-700 rounded-full" />
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                  <HeroBanner
-                    settings={settings}
-                    onExploreClick={() => {
-                      const el = document.getElementById('catalog-section');
-                      el?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
-                    onOpenTracker={() => {
-                      setTrackerInitialId('');
-                      setIsTrackerOpen(true);
-                    }}
-                    isMerchantLoggedIn={isStoreOwner && !isShopperPreviewOnly}
-                  />
-
+                <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
                   {categories.length > 0 && (
                     <CategoryFilter
                       categories={categories}
@@ -1379,21 +1364,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full pb-24 sm:pb-8">
-              <HeroBanner
-                settings={settings}
-                onExploreClick={() => {
-                  const el = document.getElementById('catalog-section');
-                  el?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
-                onOpenTracker={() => {
-                  setTrackerInitialId('');
-                  setIsTrackerOpen(true);
-                }}
-                isMerchantLoggedIn={isStoreOwner && !isShopperPreviewOnly}
-              />
-
+            <main className="flex-1 max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-24 sm:pb-8 w-full">
               <div id="catalog-section">
                 {categories.length > 0 && (
                   <CategoryFilter

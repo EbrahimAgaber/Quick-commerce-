@@ -26,7 +26,7 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = ({
   };
 
   return (
-    <div className="relative my-4 sm:my-5">
+    <div className="relative mb-3 sm:mb-4">
       <div
         className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1 px-0.5"
         style={{ scrollSnapType: 'x proximity' }}
