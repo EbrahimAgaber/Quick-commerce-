@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Globe,
   Link2,
@@ -30,12 +30,33 @@ import {
   Download,
   MapPin,
   Navigation,
+  Store,
+  Building2,
+  Banknote,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+  FileText,
+  SlidersHorizontal,
+  KeyRound,
+  Webhook,
+  CheckCheck,
 } from 'lucide-react';
 import type { StorePolicy, StoreSettings, PromoCode } from '../../../types/store';
 import { normalizeArabicDigits } from '../../../utils/digits';
 import { SAUDI_CITIES_GEO } from '../../../utils/seoManager';
 import { MerchantCaptainsDirectory } from '../../admin/MerchantCaptainsDirectory';
 import { LocationPickerModal } from '../../storefront/LocationPickerModal';
+
+export type SettingsSectionId =
+  | 'store'
+  | 'payments'
+  | 'shipping'
+  | 'notifications'
+  | 'policies'
+  | 'advanced';
 
 interface SettingsTabProps {
   editableSettings: StoreSettings;
@@ -49,7 +70,9 @@ interface SettingsTabProps {
   customSlugInput: string;
   setCustomSlugInput: (val: string) => void;
   slugFeedback: { status: 'idle' | 'valid' | 'error'; message?: string };
-  setSlugFeedback: React.Dispatch<React.SetStateAction<{ status: 'idle' | 'valid' | 'error'; message?: string }>>;
+  setSlugFeedback: React.Dispatch<
+    React.SetStateAction<{ status: 'idle' | 'valid' | 'error'; message?: string }>
+  >;
   isSavingSlug: boolean;
   onSaveCustomSlug: () => void;
   isAiOptimizingSeo: boolean;
@@ -78,7 +101,127 @@ interface SettingsTabProps {
   onExportCSV?: () => void;
   onOpenWhatsAppConnect?: () => void;
   isWhatsAppConnected?: boolean;
+  initialSection?: SettingsSectionId;
+  hasUnsavedChanges?: boolean;
 }
+
+const PLACEHOLDER_IBAN = 'SA0000000000000000000000';
+
+const SAUDI_BANKS_PRESETS = [
+  'مصرف الراجحي',
+  'البنك الأهلي السعودي (SNB)',
+  'مصرف الإنماء',
+  'بنك الرياض',
+  'بنك البلاد',
+  'STC Bank',
+];
+
+function normalizeIban(raw: string): string {
+  return normalizeArabicDigits(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function formatIbanGroups(raw: string): string {
+  const clean = normalizeIban(raw);
+  return clean.replace(/(.{4})/g, '$1 ').trim();
+}
+
+function validateIban(raw: string): {
+  status: 'empty' | 'placeholder' | 'valid' | 'invalid';
+  clean: string;
+  message?: string;
+} {
+  const clean = normalizeIban(raw);
+  if (!clean) {
+    return {
+      status: 'empty',
+      clean,
+      message: 'أدخل رقم الآيبان ليظهر لعملائك عند اختيار التحويل البنكي.',
+    };
+  }
+  if (clean === PLACEHOLDER_IBAN || /^SA0+$/.test(clean)) {
+    return {
+      status: 'placeholder',
+      clean,
+      message:
+        'هذا رقم آيبان افتراضي غير حقيقي — يرجى استبداله برقم الآيبان الفعلي لمتجرك ليظهر للعملاء في صفحة الدفع.',
+    };
+  }
+  if (/^SA[0-9]{22}$/.test(clean)) {
+    return { status: 'valid', clean };
+  }
+  if (/^(?!SA)[A-Z]{2}[0-9A-Z]{14,32}$/.test(clean)) {
+    return { status: 'valid', clean };
+  }
+  return {
+    status: 'invalid',
+    clean,
+    message: `صيغة الآيبان السعودي يجب أن تبدأ بـ SA متبوعة بـ 22 رقماً (المدخل حالياً: ${clean.length} / 24 خانة).`,
+  };
+}
+
+const ToggleSwitch: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel?: string;
+  accent?: 'emerald' | 'blue' | 'amber';
+}> = ({ checked, onChange, ariaLabel, accent = 'emerald' }) => {
+  const activeBg =
+    accent === 'blue'
+      ? 'bg-blue-600'
+      : accent === 'amber'
+      ? 'bg-amber-500'
+      : 'bg-emerald-600';
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!checked)}
+      dir="ltr"
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-500 ${
+        checked ? activeBg : 'bg-stone-300'
+      }`}
+    >
+      <span
+        className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform ${
+          checked ? 'translate-x-5.5' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+};
+
+const StatusBadge: React.FC<{
+  tone: 'connected' | 'sandbox' | 'incomplete' | 'disabled';
+  label: string;
+}> = ({ tone, label }) => {
+  const styles = {
+    connected: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    sandbox: 'bg-blue-50 text-blue-700 border-blue-200',
+    incomplete: 'bg-amber-50 text-amber-800 border-amber-200',
+    disabled: 'bg-stone-100 text-stone-500 border-stone-200',
+  }[tone];
+
+  const dot = {
+    connected: 'bg-emerald-500',
+    sandbox: 'bg-blue-500',
+    incomplete: 'bg-amber-500',
+    disabled: 'bg-stone-400',
+  }[tone];
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${styles}`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
+      <span>{label}</span>
+    </span>
+  );
+};
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   editableSettings,
@@ -117,21 +260,58 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onExportCSV,
   onOpenWhatsAppConnect,
   isWhatsAppConnected,
+  initialSection,
+  hasUnsavedChanges,
 }) => {
-  const [copiedDnsKey, setCopiedDnsKey] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    initialSection || 'store'
+  );
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [previewModeTab, setPreviewModeTab] = useState<'google' | 'whatsapp'>('google');
   const [showMoyasarGuide, setShowMoyasarGuide] = useState(false);
   const [showPaylinkGuide, setShowPaylinkGuide] = useState(false);
+  const [showPaylinkSecret, setShowPaylinkSecret] = useState(false);
+  const [showMoyasarSecret, setShowMoyasarSecret] = useState(false);
+  const [showTelegramToken, setShowTelegramToken] = useState(false);
+  const [paylinkVerifyStatus, setPaylinkVerifyStatus] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
+  const [moyasarVerifyStatus, setMoyasarVerifyStatus] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
   const [newPromoCode, setNewPromoCode] = useState('');
   const [newPromoType, setNewPromoType] = useState<'percentage' | 'fixed'>('percentage');
   const [newPromoValue, setNewPromoValue] = useState<number>(10);
   const [showStoreLocationPicker, setShowStoreLocationPicker] = useState(false);
-  const [storeLocationPickerTarget, setStoreLocationPickerTarget] = useState<'warehouse' | 'pickup'>('warehouse');
+  const [storeLocationPickerTarget, setStoreLocationPickerTarget] = useState<
+    'warehouse' | 'pickup'
+  >('warehouse');
 
-  const handleCopyDns = (key: string, text: string) => {
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
+
+  const appOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://your-store.example.com';
+  const appHost =
+    typeof window !== 'undefined' && window.location?.host
+      ? window.location.host
+      : 'your-store.example.com';
+
+  const paylinkWebhookUrl = `${appOrigin}/api/paylinkWebhook`;
+  const moyasarWebhookUrl = `${appOrigin}/api/moyasarWebhook`;
+
+  const handleCopy = (key: string, text: string) => {
+    if (!text) return;
     navigator.clipboard.writeText(text);
-    setCopiedDnsKey(key);
-    setTimeout(() => setCopiedDnsKey(null), 2000);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleInternalAddPromo = () => {
@@ -140,2204 +320,3403 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setNewPromoCode('');
   };
 
+  // Payment methods derived state
+  const currentMethods = useMemo(
+    () =>
+      Array.isArray(editableSettings.paymentMethods)
+        ? editableSettings.paymentMethods
+        : [
+            'الدفع عند الاستلام (Cash on Delivery)',
+            'تحويل بنكي فوري (Bank Transfer)',
+            'بطاقات مدى / فيزا / Apple Pay',
+          ],
+    [editableSettings.paymentMethods]
+  );
+
+  const hasCod = currentMethods.some(
+    (m) =>
+      m.includes('الاستلام') ||
+      m.toLowerCase().includes('cod') ||
+      m.toLowerCase().includes('cash')
+  );
+  const hasBank = currentMethods.some(
+    (m) =>
+      m.includes('بنكي') ||
+      m.includes('تحويل') ||
+      m.toLowerCase().includes('bank')
+  );
+  const hasCard =
+    editableSettings.enableOnlinePayments !== false &&
+    currentMethods.some(
+      (m) =>
+        m.includes('مدى') ||
+        m.includes('بطاق') ||
+        m.toLowerCase().includes('card') ||
+        m.toLowerCase().includes('apple')
+    );
+
+  const activeOnlineProvider: 'paylink' | 'moyasar' =
+    editableSettings.paymentLinkProvider === 'moyasar' ? 'moyasar' : 'paylink';
+
+  const ibanValidation = validateIban(editableSettings.bankDetails?.iban || '');
+
+  const bankDetailsSafe = editableSettings.bankDetails || {
+    bankName: '',
+    accountHolder: '',
+    iban: '',
+  };
+
+  const updateBankDetails = (
+    patch: Partial<{ bankName: string; accountHolder: string; iban: string }>
+  ) => {
+    setEditableSettings((prev) => ({
+      ...prev,
+      bankDetails: {
+        bankName: prev.bankDetails?.bankName || '',
+        accountHolder: prev.bankDetails?.accountHolder || '',
+        iban: prev.bankDetails?.iban || '',
+        ...patch,
+      },
+    }));
+  };
+
+  const ensureCardMethodInList = (methods: string[], enable: boolean): string[] => {
+    const withoutCard = methods.filter(
+      (m) =>
+        !(
+          m.includes('مدى') ||
+          m.includes('بطاق') ||
+          m.toLowerCase().includes('card') ||
+          m.toLowerCase().includes('apple')
+        )
+    );
+    if (enable) {
+      return [...withoutCard, 'بطاقات مدى / فيزا / Apple Pay'];
+    }
+    return withoutCard.length > 0
+      ? withoutCard
+      : ['الدفع عند الاستلام (Cash on Delivery)'];
+  };
+
+  const togglePaymentOption = (
+    type: 'cod' | 'bank' | 'card',
+    canonicalLabel: string,
+    checked: boolean
+  ) => {
+    const filtered = currentMethods.filter((m) => {
+      if (type === 'cod') {
+        return !(
+          m.includes('الاستلام') ||
+          m.toLowerCase().includes('cod') ||
+          m.toLowerCase().includes('cash')
+        );
+      }
+      if (type === 'bank') {
+        return !(
+          m.includes('بنكي') ||
+          m.includes('تحويل') ||
+          m.toLowerCase().includes('bank')
+        );
+      }
+      return !(
+        m.includes('مدى') ||
+        m.includes('بطاق') ||
+        m.toLowerCase().includes('card') ||
+        m.toLowerCase().includes('apple')
+      );
+    });
+
+    const nextMethods = checked ? [...filtered, canonicalLabel] : filtered;
+    if (nextMethods.length === 0) {
+      return; // Keep at least one payment method enabled
+    }
+
+    setEditableSettings({
+      ...editableSettings,
+      paymentMethods: nextMethods,
+      ...(type === 'card' ? { enableOnlinePayments: checked } : {}),
+    });
+  };
+
+  const selectOnlineGateway = (provider: 'paylink' | 'moyasar') => {
+    const nextMethods = ensureCardMethodInList(currentMethods, true);
+    setEditableSettings({
+      ...editableSettings,
+      enableOnlinePayments: true,
+      paymentLinkProvider: provider,
+      paymentMethods: nextMethods,
+    });
+  };
+
+  // Payment status badges
+  const bankStatus: { tone: 'connected' | 'incomplete' | 'disabled'; label: string } = !hasBank
+    ? { tone: 'disabled', label: 'معطّل' }
+    : ibanValidation.status === 'valid' && Boolean(bankDetailsSafe.bankName.trim())
+    ? { tone: 'connected', label: 'متصل ومفعّل' }
+    : { tone: 'incomplete', label: 'بيانات ناقصة' };
+
+  const paylinkHasKeys = Boolean(
+    editableSettings.paylinkApiId?.trim() && editableSettings.paylinkSecretKey?.trim()
+  );
+  const paylinkIsTest = editableSettings.paylinkTestMode !== false;
+  const paylinkIsActive = hasCard && activeOnlineProvider === 'paylink';
+
+  const paylinkStatus: {
+    tone: 'connected' | 'sandbox' | 'incomplete' | 'disabled';
+    label: string;
+  } = !paylinkIsActive
+    ? { tone: 'disabled', label: hasCard ? 'بوابة احتياطية' : 'معطّل' }
+    : !paylinkHasKeys
+    ? { tone: 'incomplete', label: 'بيانات ناقصة' }
+    : paylinkIsTest
+    ? { tone: 'sandbox', label: 'متصل (تجريبي)' }
+    : { tone: 'connected', label: 'متصل (مباشر Live)' };
+
+  const moyasarPub = (editableSettings.moyasarPublishableKey || '').trim();
+  const moyasarSec = (editableSettings.moyasarSecretKey || '').trim();
+  const moyasarIsTest = editableSettings.moyasarTestMode !== false;
+  const moyasarIsActive = hasCard && activeOnlineProvider === 'moyasar';
+  const moyasarPrefixMismatch =
+    (moyasarPub &&
+      ((moyasarIsTest && moyasarPub.startsWith('pk_live_')) ||
+        (!moyasarIsTest && moyasarPub.startsWith('pk_test_')))) ||
+    (moyasarSec &&
+      ((moyasarIsTest && moyasarSec.startsWith('sk_live_')) ||
+        (!moyasarIsTest && moyasarSec.startsWith('sk_test_'))));
+
+  const moyasarStatus: {
+    tone: 'connected' | 'sandbox' | 'incomplete' | 'disabled';
+    label: string;
+  } = !moyasarIsActive
+    ? { tone: 'disabled', label: hasCard ? 'بوابة احتياطية' : 'معطّل' }
+    : !moyasarPub || !moyasarPub.startsWith('pk_') || Boolean(moyasarPrefixMismatch)
+    ? { tone: 'incomplete', label: 'بيانات ناقصة' }
+    : moyasarIsTest
+    ? { tone: 'sandbox', label: 'متصل (تجريبي)' }
+    : { tone: 'connected', label: 'متصل (مباشر Live)' };
+
+  const paymentsNeedsAttention =
+    (hasBank && ibanValidation.status !== 'valid') ||
+    (paylinkIsActive && !paylinkHasKeys) ||
+    (moyasarIsActive && (!moyasarPub || Boolean(moyasarPrefixMismatch)));
+
+  const handleVerifyPaylinkKeys = () => {
+    const apiId = (editableSettings.paylinkApiId || '').trim();
+    const secret = (editableSettings.paylinkSecretKey || '').trim();
+    if (!apiId || !secret) {
+      setPaylinkVerifyStatus({
+        type: 'error',
+        message: 'يرجى إدخال معرف التطبيق (API ID) والمفتاح السري (Secret Key) أولاً.',
+      });
+      return;
+    }
+    if (secret.length < 12) {
+      setPaylinkVerifyStatus({
+        type: 'error',
+        message: 'المفتاح السري يبدو قصيراً جداً. تأكد من نسخه بالكامل من لوحة تحكم Paylink.',
+      });
+      return;
+    }
+    const isDemoCreds = apiId === 'APP_ID_1123453311';
+    if (isDemoCreds && !paylinkIsTest) {
+      setPaylinkVerifyStatus({
+        type: 'warning',
+        message:
+          'أنت تستخدم بيانات Paylink التجريبية الافتراضية مع وضع الإنتاج (Live). بدّل إلى وضع الاختبار أو أدخل مفاتيح حسابك الحقيقية.',
+      });
+      return;
+    }
+    setPaylinkVerifyStatus({
+      type: 'success',
+      message: paylinkIsTest
+        ? 'صيغة مفاتيح بايلينك صحيحة وجاهزة للعمل في بيئة الاختبار (Sandbox). لا تنسَ الضغط على "حفظ التغييرات".'
+        : 'صيغة مفاتيح بايلينك صحيحة وجاهزة للعمل في الوضع المباشر (Live). لا تنسَ الضغط على "حفظ التغييرات".',
+    });
+  };
+
+  const handleVerifyMoyasarKeys = () => {
+    if (!moyasarPub) {
+      setMoyasarVerifyStatus({
+        type: 'error',
+        message: 'يرجى إدخال المفتاح العام (Publishable Key) الذي يبدأ بـ pk_live_ أو pk_test_.',
+      });
+      return;
+    }
+    if (!moyasarPub.startsWith('pk_test_') && !moyasarPub.startsWith('pk_live_')) {
+      setMoyasarVerifyStatus({
+        type: 'error',
+        message: 'صيغة المفتاح العام غير صحيحة؛ يجب أن يبدأ بـ pk_test_ أو pk_live_.',
+      });
+      return;
+    }
+    if (moyasarSec && !moyasarSec.startsWith('sk_test_') && !moyasarSec.startsWith('sk_live_')) {
+      setMoyasarVerifyStatus({
+        type: 'error',
+        message: 'صيغة المفتاح السري غير صحيحة؛ يجب أن يبدأ بـ sk_test_ أو sk_live_.',
+      });
+      return;
+    }
+    if (moyasarPrefixMismatch) {
+      setMoyasarVerifyStatus({
+        type: 'warning',
+        message: moyasarIsTest
+          ? 'المفاتيح المدخلة هي مفاتيح إنتاج (live) بينما وضع الاختبار (Sandbox) مفعّل. يرجى مطابقة الوضع مع المفاتيح.'
+          : 'المفاتيح المدخلة هي مفاتيح اختبار (test) بينما الوضع المباشر (Live) مفعّل. يرجى مطابقة الوضع مع المفاتيح.',
+      });
+      return;
+    }
+    if (!moyasarSec) {
+      setMoyasarVerifyStatus({
+        type: 'warning',
+        message:
+          'المفتاح العام صالح، ولكن يُنصح بإدخال المفتاح السري (sk_...) لضمان التحقق السيرفري والاسترجاع الآمن.',
+      });
+      return;
+    }
+    setMoyasarVerifyStatus({
+      type: 'success',
+      message: moyasarIsTest
+        ? 'مفاتيح ميسّر متطابقة وجاهزة للعمل في بيئة الاختبار (Test Mode). لا تنسَ الضغط على "حفظ التغييرات".'
+        : 'مفاتيح ميسّر متطابقة وجاهزة للعمل في الوضع المباشر (Live Mode). لا تنسَ الضغط على "حفظ التغييرات".',
+    });
+  };
+
+  const navItems: {
+    id: SettingsSectionId;
+    label: string;
+    subtitle: string;
+    icon: React.ReactNode;
+    alert?: boolean;
+  }[] = [
+    {
+      id: 'store',
+      label: 'بيانات المتجر والهوية',
+      subtitle: 'الاسم، الشعار، التواصل',
+      icon: <Store className="w-4 h-4" />,
+    },
+    {
+      id: 'payments',
+      label: 'الدفع والتحويل البنكي',
+      subtitle: 'الآيبان، بايلينك، ميسّر',
+      icon: <CreditCard className="w-4 h-4" />,
+      alert: paymentsNeedsAttention,
+    },
+    {
+      id: 'shipping',
+      label: 'الشحن والتوصيل',
+      subtitle: 'الأسعار، النطاق، المناديب',
+      icon: <Truck className="w-4 h-4" />,
+    },
+    {
+      id: 'notifications',
+      label: 'واتساب والتنبيهات',
+      subtitle: 'واتساب QR، تليجرام، ويب هوك',
+      icon: <Bell className="w-4 h-4" />,
+    },
+    {
+      id: 'policies',
+      label: 'السياسات والضريبة',
+      subtitle: 'ZATCA، الضمان، الاسترجاع',
+      icon: <FileText className="w-4 h-4" />,
+    },
+    {
+      id: 'advanced',
+      label: 'النطاق، SEO والكوبونات',
+      subtitle: 'الدومين، الكوبونات، النسخ الاحتياطي',
+      icon: <SlidersHorizontal className="w-4 h-4" />,
+    },
+  ];
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-in fade-in duration-200">
-      <div className="lg:col-span-2 space-y-6">
-        {/* SECTION: LOCAL SERVER STORAGE & ONE-CLICK BACKUP / RESTORE */}
-        {(onDownloadBackupJson || onOpenRestoreBackupModal || onExportCSV) && (
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-                  <HardDrive className="w-4 h-4 text-[#2563EB]" />
-                  <span>التخزين المحلي والنسخ الاحتياطي للمتجر (Local Server Backup & Restore)</span>
-                </h3>
-                <p className="text-[11px] text-stone-500 mt-0.5">
-                  بيانات متجرك وصور منتجاتك محفوظة محلياً على السيرفر بدون قيود حجم المتصفح، مع إمكانية التصدير والاستعادة بضغطة زر
-                </p>
-              </div>
-              <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
-                حالة التخزين: محفوظ محلياً على السيرفر 🟢
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {onDownloadBackupJson && (
+    <div className="animate-in fade-in duration-200">
+      <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 items-start">
+        {/* Sidebar Navigation (Desktop) & Scrollable Pills (Mobile) */}
+        <aside className="lg:sticky lg:top-6 space-y-3">
+          {/* Mobile horizontal pill bar */}
+          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+            {navItems.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={onDownloadBackupJson}
-                  className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer shadow-xs"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer border shrink-0 ${
+                    isActive
+                      ? 'text-white shadow-xs border-transparent'
+                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                  }`}
+                  style={isActive ? { backgroundColor: brand.primaryColor } : undefined}
                 >
-                  <FileJson className="w-4 h-4 text-emerald-400" />
-                  <span>تحميل نسخة احتياطية (JSON)</span>
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.alert && (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                  )}
                 </button>
-              )}
-
-              {onOpenRestoreBackupModal && (
-                <button
-                  type="button"
-                  onClick={onOpenRestoreBackupModal}
-                  className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer border border-blue-200"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>استعادة نسخة احتياطية</span>
-                </button>
-              )}
-
-              {onExportCSV && (
-                <button
-                  type="button"
-                  onClick={onExportCSV}
-                  className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer border border-emerald-200"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>تصدير CSV / Excel</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: STORE URL & CUSTOM DOMAIN */}
-        <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#2563EB]" />
-                <span>رابط المتجر والنطاق المخصص (Custom Domain & URL)</span>
-              </h3>
-              <p className="text-[11px] text-stone-500 mt-0.5">
-                خصص رابط متجرك الفريد أو اربط نطاقك ودومينك الخاص (مثل shop.mybrand.sa)
-              </p>
-            </div>
-            <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
-              شهادة SSL مجانية وتوجيه فوري
-            </span>
+              );
+            })}
           </div>
 
-          {/* 1. Custom Store Slug */}
-          <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-stone-800 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>معرف ورابط المتجر (Store Slug)</span>
-              </label>
-              <span className="text-[10px] text-stone-500 font-mono">حروف إنجليزية وأرقام وشرطات فقط</span>
+          {/* Desktop clean vertical sidebar */}
+          <div className="hidden lg:block bg-white rounded-3xl border border-stone-200 p-2.5 shadow-2xs space-y-1">
+            <div className="px-3 py-2 border-b border-stone-100 mb-1">
+              <p className="text-xs font-black text-stone-900">أقسام الإعدادات</p>
+              <p className="text-[11px] text-stone-400 mt-0.5">اختر قسماً للتعديل بوضوح</p>
             </div>
+            {navItems.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all cursor-pointer ${
+                    isActive
+                      ? 'text-white shadow-xs'
+                      : 'text-stone-700 hover:bg-stone-50'
+                  }`}
+                  style={isActive ? { backgroundColor: brand.primaryColor } : undefined}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`p-2 rounded-xl shrink-0 ${
+                        isActive
+                          ? 'bg-white/15 text-white'
+                          : 'bg-stone-100 text-stone-600'
+                      }`}
+                    >
+                      {item.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold truncate">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`block text-[10px] truncate ${
+                          isActive ? 'text-white/75' : 'text-stone-400'
+                        }`}
+                      >
+                        {item.subtitle}
+                      </span>
+                    </div>
+                  </div>
+                  {item.alert && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-200 shrink-0"
+                      title="يحتاج استكمال بيانات"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <div className="flex-1 flex items-center bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-mono text-stone-500 focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-blue-100" dir="ltr">
-                <span className="text-stone-400 select-none">https://quick-ecommerce-saas-app.web.app/?store=</span>
-                <input
-                  type="text"
-                  value={customSlugInput}
-                  onChange={(e) => {
-                    const val = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
-                    setCustomSlugInput(val);
-                    setSlugFeedback({ status: 'idle' });
-                  }}
-                  placeholder="my-brand"
-                  className="flex-1 bg-transparent border-0 outline-hidden text-stone-900 font-bold p-0 ml-0.5"
-                />
+          {/* Quick Save Card in Desktop Sidebar */}
+          <div className="hidden lg:block bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-2xs">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-stone-700">حالة التعديلات</span>
+              {hasUnsavedChanges ? (
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold">
+                  تغييرات غير محفوظة
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                  محفوظ ✓
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={(e) => onSaveSettingsForm(e)}
+              className="w-full py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>حفظ جميع الإعدادات</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Focused Settings Content */}
+        <div className="space-y-6 min-w-0">
+          {/* Unsaved Changes Banner (Mobile & Desktop) */}
+          {hasUnsavedChanges && (
+            <div className="sticky top-3 z-20 bg-[#0F172A] text-white px-4 py-3 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                <span>لديك تعديلات غير محفوظة في إعدادات المتجر</span>
               </div>
               <button
                 type="button"
-                onClick={onSaveCustomSlug}
-                disabled={isSavingSlug || customSlugInput === storeSlug}
-                className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 disabled:opacity-50 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                onClick={(e) => onSaveSettingsForm(e)}
+                className="px-4 py-1.5 bg-[#2563EB] hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                {isSavingSlug ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>{isSavingSlug ? 'جاري الحفظ...' : 'تحديث الرابط'}</span>
+                <Save className="w-3.5 h-3.5" />
+                <span>حفظ التغييرات الآن</span>
               </button>
             </div>
+          )}
 
-            {slugFeedback.message && (
-              <div
-                className={`text-xs font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 ${
-                  slugFeedback.status === 'valid'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-rose-50 text-rose-700 border border-rose-200'
-                }`}
-              >
-                {slugFeedback.status === 'valid' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                )}
-                <span>{slugFeedback.message}</span>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Custom Domain Input */}
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-bold text-stone-800 mb-1">
-                النطاق الخاص بالمتجر (Custom Domain)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={editableSettings.customDomain || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      customDomain: e.target.value.toLowerCase().trim().replace(/^https?:\/\//, '').replace(/\/$/, ''),
-                    })
-                  }
-                  placeholder="shop.mybrand.sa أو store.com"
-                  className="flex-1 px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs font-mono"
-                  dir="ltr"
-                />
-              </div>
-              <p className="text-[11px] text-stone-500 mt-1">
-                اكتب نطاقك الخاص وسيتم توجيه عملائك مباشرة لواجهة متجرك مع شهادة أمان SSL تلقائية.
-              </p>
-            </div>
-
-            {/* DNS Records Guide */}
-            {editableSettings.customDomain && (
-              <div className="p-4 bg-blue-50/60 rounded-2xl border border-blue-100 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>إعدادات سجلات الـ DNS المطلوبة في مزود نطاقك:</span>
-                  </span>
-                  <span className="text-[10px] text-blue-700 bg-white px-2 py-0.5 rounded-full border border-blue-200">
-                    Cloudflare / GoDaddy / منصات النطاقات
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* CNAME Record */}
-                  <div className="p-3 bg-white rounded-xl border border-blue-100 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-stone-800">1. سجل فرعي (CNAME Record)</span>
-                      <span className="text-blue-600 font-mono font-bold">للنطاقات مثل shop.xxx</span>
-                    </div>
-                    <div className="space-y-1 font-mono text-[11px]">
-                      <div className="flex items-center justify-between text-stone-600 bg-stone-50 px-2 py-1 rounded-md">
-                        <span>الاسم (Host): <b>{editableSettings.customDomain.includes('.') ? editableSettings.customDomain.split('.')[0] : 'shop'}</b></span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyDns('cname_host', editableSettings.customDomain?.split('.')[0] || 'shop')}
-                          className="text-blue-600 hover:text-blue-800 cursor-pointer"
-                        >
-                          {copiedDnsKey === 'cname_host' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between text-stone-600 bg-stone-50 px-2 py-1 rounded-md">
-                        <span>الهدف (Target): <b>quick-ecommerce-saas-app.web.app</b></span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyDns('cname_val', 'quick-ecommerce-saas-app.web.app')}
-                          className="text-blue-600 hover:text-blue-800 cursor-pointer"
-                        >
-                          {copiedDnsKey === 'cname_val' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* A Record */}
-                  <div className="p-3 bg-white rounded-xl border border-blue-100 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-stone-800">2. سجل رئيسي (A Record)</span>
-                      <span className="text-blue-600 font-mono font-bold">للنطاق المباشر @</span>
-                    </div>
-                    <div className="space-y-1 font-mono text-[11px]">
-                      <div className="flex items-center justify-between text-stone-600 bg-stone-50 px-2 py-1 rounded-md">
-                        <span>الاسم (Host): <b>@</b></span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyDns('a_host', '@')}
-                          className="text-blue-600 hover:text-blue-800 cursor-pointer"
-                        >
-                          {copiedDnsKey === 'a_host' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between text-stone-600 bg-stone-50 px-2 py-1 rounded-md">
-                        <span>عنوان الآي بي (IP): <b>199.36.158.100</b></span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyDns('a_val', '199.36.158.100')}
-                          className="text-blue-600 hover:text-blue-800 cursor-pointer"
-                        >
-                          {copiedDnsKey === 'a_val' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* SECTION: SEO, SAUDI GEO & SOCIAL EXPOSURE HUB */}
-        <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#F59E0B]" />
-                <span>تحسين محركات البحث والظهور الجغرافي (SEO & Saudi GEO Exposure)</span>
-              </h3>
-              <p className="text-[11px] text-stone-500 mt-0.5">
-                ارفع تصدر متجرك في نتائج قوقل المحلية بالسعودية وتخصيص بطاقات المشاركة على واتساب ومواقع التواصل.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onAiOptimizeSeo}
-              disabled={isAiOptimizingSeo}
-              className="px-3.5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer self-start sm:self-auto"
-            >
-              {isAiOptimizingSeo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5 text-amber-300" />}
-              <span>{isAiOptimizingSeo ? 'جاري التحسين الذكي...' : 'تحسين ذكي بالذكاء الاصطناعي'}</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            {/* Meta Title */}
-            <div className="sm:col-span-2 space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="font-bold text-stone-700">عنوان الصفحة في قوقل (Meta Title)</label>
-                <span className={`text-[10px] font-mono ${(editableSettings.metaTitle?.length || 0) > 60 ? 'text-rose-500 font-bold' : 'text-stone-400'}`}>
-                  {editableSettings.metaTitle?.length || 0} / 60 حرف (الموصى به: 50-60)
-                </span>
-              </div>
-              <input
-                type="text"
-                value={editableSettings.metaTitle || ''}
-                onChange={(e) => setEditableSettings({ ...editableSettings, metaTitle: e.target.value })}
-                placeholder={`${editableSettings.storeName} | تسوق أفضل المنتجات مع شحن فوري في السعودية`}
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-              />
-            </div>
-
-            {/* Meta Description */}
-            <div className="sm:col-span-2 space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="font-bold text-stone-700">وصف المتجر في نتائج البحث (Meta Description)</label>
-                <span className={`text-[10px] font-mono ${(editableSettings.metaDescription?.length || 0) > 160 ? 'text-rose-500 font-bold' : 'text-stone-400'}`}>
-                  {editableSettings.metaDescription?.length || 0} / 160 حرف (الموصى به: 120-160)
-                </span>
-              </div>
-              <textarea
-                rows={3}
-                value={editableSettings.metaDescription || ''}
-                onChange={(e) => setEditableSettings({ ...editableSettings, metaDescription: e.target.value })}
-                placeholder="وصف مشوق يظهر تحت عنوان متجرك في قوقل وواتساب يشجع المتسوقين على الضغط والشراء..."
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl resize-none"
-              />
-            </div>
-
-            {/* Target City for Local GEO */}
-            <div className="space-y-1">
-              <label className="block font-bold text-stone-700">المدينة المستهدفة (Saudi GEO Location)</label>
-              <select
-                value={editableSettings.geoCity || 'الرياض'}
-                onChange={(e) => setEditableSettings({ ...editableSettings, geoCity: e.target.value })}
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800"
-              >
-                {Object.keys(SAUDI_CITIES_GEO).map((c) => (
-                  <option key={c} value={c}>
-                    {c} ({SAUDI_CITIES_GEO[c].cityEn})
-                  </option>
-                ))}
-              </select>
-              <p className="text-[10px] text-stone-400">
-                يتم توليد وسوم الإحداثيات الجغرافية (ICBM & Schema.org) آلياً لمحركات البحث.
-              </p>
-            </div>
-
-            {/* SEO Keywords */}
-            <div className="space-y-1">
-              <label className="block font-bold text-stone-700">الكلمات المفتاحية (مفصولة بفاصلة)</label>
-              <input
-                type="text"
-                value={Array.isArray(editableSettings.metaKeywords) ? editableSettings.metaKeywords.join(', ') : ''}
-                onChange={(e) =>
-                  setEditableSettings({
-                    ...editableSettings,
-                    metaKeywords: e.target.value
-                      .split(',')
-                      .map((k) => k.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="متجر عطور, تسوق أونلاين الرياض, الدفع عند الاستلام"
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-              />
-              <p className="text-[10px] text-stone-400">تساعد أدوات الذكاء الاصطناعي على فهرسة منتجاتك.</p>
-            </div>
-          </div>
-
-          {/* LIVE PREVIEWS TABS (Google vs WhatsApp) */}
-          <div className="mt-4 pt-4 border-t border-stone-100 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-stone-800">المعاينة المباشرة للظهور:</span>
-              <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setPreviewModeTab('google')}
-                  className={`px-3 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
-                    previewModeTab === 'google' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-500'
-                  }`}
-                >
-                  <Search className="w-3 h-3 text-[#2563EB]" />
-                  <span>بحث قوقل</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewModeTab('whatsapp')}
-                  className={`px-3 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
-                    previewModeTab === 'whatsapp' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-500'
-                  }`}
-                >
-                  <MessageCircle className="w-3 h-3 text-emerald-600" />
-                  <span>بطاقة واتساب</span>
-                </button>
-              </div>
-            </div>
-
-            {previewModeTab === 'google' ? (
-              <div className="p-4 bg-white rounded-2xl border border-stone-200 shadow-xs space-y-1.5 text-right font-sans" dir="rtl">
-                <div className="flex items-center gap-2 text-xs text-stone-600">
-                  <div className="w-5 h-5 rounded-full bg-stone-100 flex items-center justify-center text-[10px] font-bold text-stone-700">
-                    {editableSettings.logoLetter || 'S'}
-                  </div>
-                  <div className="flex flex-col text-[11px] leading-tight font-sans">
-                    <span className="font-bold text-stone-900">{editableSettings.storeName}</span>
-                    <span className="text-stone-400 font-mono text-[10px]" dir="ltr">
-                      {editableSettings.customDomain
-                        ? `https://${editableSettings.customDomain}`
-                        : `https://quick-ecommerce-saas-app.web.app › s › ${customSlugInput}`}
-                    </span>
-                  </div>
-                </div>
-                <div className="text-base text-[#1a0dab] hover:underline font-medium cursor-pointer line-clamp-1">
-                  {editableSettings.metaTitle || `${editableSettings.storeName} | المتجر الرسمي في ${editableSettings.geoCity || 'السعودية'}`}
-                </div>
-                <p className="text-xs text-[#4d5156] line-clamp-2 leading-relaxed">
-                  {editableSettings.metaDescription ||
-                    `${editableSettings.storeName}: ${editableSettings.tagline || 'تسوق أفضل المنتجات مع شحن فوري لكافة مدن المملكة ودفع آمن عند الاستلام أو ببطاقات مدى وأبل باي.'}`}
-                </p>
-              </div>
-            ) : (
-              <div className="p-4 bg-stone-100 rounded-2xl border border-stone-200 max-w-md">
-                <div className="bg-[#DCF8C6]/70 p-3 rounded-2xl shadow-xs space-y-2 border border-emerald-200/40">
-                  {editableSettings.logoUrl && (
-                    <div className="w-full h-32 rounded-xl overflow-hidden bg-white flex items-center justify-center border border-stone-200">
-                      <img src={editableSettings.logoUrl} alt="Preview" className="w-full h-full object-contain p-2" />
-                    </div>
-                  )}
-                  <div className="space-y-1 text-right" dir="rtl">
-                    <h4 className="font-bold text-stone-900 text-xs">
-                      {editableSettings.metaTitle || editableSettings.storeName}
-                    </h4>
-                    <p className="text-[11px] text-stone-600 line-clamp-2 leading-snug">
-                      {editableSettings.metaDescription || editableSettings.tagline}
+          <form onSubmit={onSaveSettingsForm} className="space-y-6">
+            {/* ============================================================== */}
+            {/* SECTION 1: STORE INFO & BRANDING                               */}
+            {/* ============================================================== */}
+            {activeSection === 'store' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                      <Store className="w-4 h-4 text-[#2563EB]" />
+                      <span>بيانات المتجر والهوية</span>
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      الاسم، الشعار، العملة، النصوص الترحيبية ووسائل التواصل التي يراها عملاؤك في المتجر
                     </p>
-                    <span className="text-[10px] text-stone-400 font-mono block pt-0.5" dir="ltr">
-                      {editableSettings.customDomain || 'quick-ecommerce-saas-app.web.app'}
-                    </span>
                   </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
 
-        <form onSubmit={onSaveSettingsForm} className="space-y-6">
-          {/* Basic Info & Logo */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <h3 className="text-sm font-bold text-stone-900 border-b border-stone-100 pb-2">
-              بيانات المتجر، الشعار، والتواصل
-            </h3>
-
-            {/* Logo Upload Bar */}
-            <div className="p-3.5 bg-stone-50 rounded-2xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base text-white shadow-xs overflow-hidden shrink-0 border border-stone-200"
-                  style={{ backgroundColor: editableSettings.logoUrl ? '#FFFFFF' : brand.primaryColor }}
-                >
-                  {editableSettings.logoUrl ? (
-                    <img src={editableSettings.logoUrl} alt="Logo" className="w-full h-full object-contain p-1" />
-                  ) : (
-                    <span>{editableSettings.logoLetter || 'S'}</span>
-                  )}
-                </div>
-                <div>
-                  <div className="font-bold text-stone-800">شعار المتجر (Logo)</div>
-                  <p className="text-[11px] text-stone-500">ارفع صورة شعار متجرك من جوالك أو حاسوبك</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="px-3 py-2 bg-white hover:bg-stone-100 border border-stone-200 rounded-xl font-bold text-stone-700 flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>{uploadingStoreLogo ? 'جاري الضغط...' : 'رفع صورة الشعار'}</span>
-                  <input type="file" accept="image/*" onChange={onStoreLogoUpload} className="hidden" />
-                </label>
-                {editableSettings.logoUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setEditableSettings({ ...editableSettings, logoUrl: '' })}
-                    className="p-2 bg-red-50 text-red-600 rounded-xl cursor-pointer"
-                    title="إزالة الشعار"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">اسم المتجر</label>
-                <input
-                  type="text"
-                  required
-                  value={editableSettings.storeName}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, storeName: e.target.value })}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">العملة</label>
-                <input
-                  type="text"
-                  value={editableSettings.currency}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, currency: e.target.value })}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block font-bold text-stone-700">رقم الواتساب لاستقبال الطلبات (دولي بدون +)</label>
-                  {onOpenWhatsAppConnect && (
-                    <button
-                      type="button"
-                      onClick={onOpenWhatsAppConnect}
-                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1.5 cursor-pointer ${
-                        isWhatsAppConnected
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                      }`}
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>{isWhatsAppConnected ? 'واتساب متصل بالخلفية 🟢' : 'ربط واتساب المتجر (QR) ⚡'}</span>
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  value={editableSettings.whatsappNumber}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, whatsappNumber: normalizeArabicDigits(e.target.value) })}
-                  placeholder="9665XXXXXXXX"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">البريد الإلكتروني لخدمة العملاء</label>
-                <input
-                  type="email"
-                  value={editableSettings.supportEmail}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, supportEmail: e.target.value })}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">حساب انستقرام (اختياري)</label>
-                <input
-                  type="text"
-                  value={editableSettings.instagramHandle || ''}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, instagramHandle: e.target.value })}
-                  placeholder="@yourstore"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">حساب تيك توك (اختياري)</label>
-                <input
-                  type="text"
-                  value={editableSettings.tiktokHandle || ''}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, tiktokHandle: e.target.value })}
-                  placeholder="@yourstore"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">عنوان البانر الترحيبي (Hero Title)</label>
-                <input
-                  type="text"
-                  value={editableSettings.heroTitle || ''}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, heroTitle: e.target.value })}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">مدة التوصيل المتوقعة</label>
-                <input
-                  type="text"
-                  value={editableSettings.deliveryEstimationDays || ''}
-                  onChange={(e) => setEditableSettings({ ...editableSettings, deliveryEstimationDays: e.target.value })}
-                  placeholder="1 إلى 3 أيام عمل"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-bold text-stone-700 mb-1">وصف المتجر (Tagline)</label>
-              <input
-                type="text"
-                value={editableSettings.tagline}
-                onChange={(e) => setEditableSettings({ ...editableSettings, tagline: e.target.value })}
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-              />
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-bold text-stone-700 mb-1">شريط الإعلانات العلوي</label>
-              <input
-                type="text"
-                value={editableSettings.announcementText}
-                onChange={(e) => setEditableSettings({ ...editableSettings, announcementText: e.target.value })}
-                className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-              />
-            </div>
-          </div>
-
-          {/* Shipping & Bank Transfer */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <h3 className="text-sm font-bold text-stone-900 border-b border-stone-100 pb-2">
-              إعدادات الشحن والتحويل البنكي
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  رسوم الشحن العادية ({editableSettings.currency})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={editableSettings.standardShippingRate}
-                  onChange={(e) => {
-                    const norm = normalizeArabicDigits(e.target.value);
-                    setEditableSettings({
-                      ...editableSettings,
-                      standardShippingRate: norm === '' ? 0 : Number(norm),
-                    });
-                  }}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  الحد الأدنى للشحن المجاني ({editableSettings.currency})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={editableSettings.freeShippingThreshold}
-                  onChange={(e) => {
-                    const norm = normalizeArabicDigits(e.target.value);
-                    setEditableSettings({
-                      ...editableSettings,
-                      freeShippingThreshold: norm === '' ? 0 : Number(norm),
-                    });
-                  }}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                />
-              </div>
-
-              {/* Payment Methods Visibility Toggles */}
-              <div className="sm:col-span-2 pt-3 border-t border-stone-100 space-y-3">
-                <div>
-                  <label className="block font-bold text-stone-900 text-xs sm:text-sm">
-                    تفعيل وتخصيص وسائل الدفع المتاحة للعملاء في المتجر
-                  </label>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    اختر وسائل الدفع التي ترغب بإظهارها للمتسوقين في صفحة إتمام الطلب (يجب تفعيل وسيلة واحدة على الأقل)
-                  </p>
-                </div>
-
-                {(() => {
-                  const currentMethods = Array.isArray(editableSettings.paymentMethods)
-                    ? editableSettings.paymentMethods
-                    : [
-                        'الدفع عند الاستلام (Cash on Delivery)',
-                        'تحويل بنكي فوري (Bank Transfer)',
-                        'بطاقات مدى / فيزا / Apple Pay',
-                      ];
-
-                  const hasCod = currentMethods.some(
-                    (m) => m.includes('الاستلام') || m.toLowerCase().includes('cod') || m.toLowerCase().includes('cash')
-                  );
-                  const hasBank = currentMethods.some(
-                    (m) => m.includes('بنكي') || m.includes('تحويل') || m.toLowerCase().includes('bank')
-                  );
-                  const hasCard = currentMethods.some(
-                    (m) =>
-                      m.includes('مدى') ||
-                      m.includes('بطاق') ||
-                      m.toLowerCase().includes('card') ||
-                      m.toLowerCase().includes('apple')
-                  );
-
-                  const togglePaymentOption = (
-                    type: 'cod' | 'bank' | 'card',
-                    canonicalLabel: string,
-                    checked: boolean
-                  ) => {
-                    const filtered = currentMethods.filter((m) => {
-                      if (type === 'cod') {
-                        return !(m.includes('الاستلام') || m.toLowerCase().includes('cod') || m.toLowerCase().includes('cash'));
-                      }
-                      if (type === 'bank') {
-                        return !(m.includes('بنكي') || m.includes('تحويل') || m.toLowerCase().includes('bank'));
-                      }
-                      return !(
-                        m.includes('مدى') ||
-                        m.includes('بطاق') ||
-                        m.toLowerCase().includes('card') ||
-                        m.toLowerCase().includes('apple')
-                      );
-                    });
-
-                    const nextMethods = checked ? [...filtered, canonicalLabel] : filtered;
-                    if (nextMethods.length === 0) {
-                      return; // Keep at least one payment method enabled
-                    }
-
-                    setEditableSettings({
-                      ...editableSettings,
-                      paymentMethods: nextMethods,
-                      ...(type === 'card' ? { enableOnlinePayments: checked } : {}),
-                    });
-                  };
-
-                  return (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {/* 1. Cash on Delivery */}
-                      <label
-                        className={`flex items-start justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                          hasCod
-                            ? 'bg-emerald-50/60 border-emerald-300 text-stone-900'
-                            : 'bg-stone-50 border-stone-200 text-stone-500'
-                        }`}
+                  {/* Logo Upload Bar */}
+                  <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="w-14 h-14 rounded-2xl flex items-center justify-center font-bold text-lg text-white shadow-xs overflow-hidden shrink-0 border border-stone-200"
+                        style={{
+                          backgroundColor: editableSettings.logoUrl
+                            ? '#FFFFFF'
+                            : brand.primaryColor,
+                        }}
                       >
-                        <div className="space-y-0.5">
-                          <span className="font-bold text-xs block">💵 الدفع عند الاستلام</span>
-                          <span className="text-[10px] text-stone-500 block leading-relaxed">
-                            يدفع العميل نقداً أو بالشبكة للمندوب عند استلام الطلب
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={hasCod}
-                          onChange={(e) =>
-                            togglePaymentOption(
-                              'cod',
-                              'الدفع عند الاستلام (Cash on Delivery)',
-                              e.target.checked
-                            )
-                          }
-                          className="w-4 h-4 rounded text-emerald-600 cursor-pointer mt-0.5 shrink-0"
-                        />
-                      </label>
-
-                      {/* 2. Bank Transfer with Mandatory Receipt */}
-                      <label
-                        className={`flex items-start justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                          hasBank
-                            ? 'bg-emerald-50/60 border-emerald-300 text-stone-900'
-                            : 'bg-stone-50 border-stone-200 text-stone-500'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <span className="font-bold text-xs block">🏦 التحويل البنكي (مع إيصال)</span>
-                          <span className="text-[10px] text-stone-500 block leading-relaxed">
-                            يحول العميل لحسابك البنكي ويلتزم بإرفاق الإيصال للمراجعة والاعتماد
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={hasBank}
-                          onChange={(e) =>
-                            togglePaymentOption(
-                              'bank',
-                              'تحويل بنكي فوري (Bank Transfer)',
-                              e.target.checked
-                            )
-                          }
-                          className="w-4 h-4 rounded text-emerald-600 cursor-pointer mt-0.5 shrink-0"
-                        />
-                      </label>
-
-                      {/* 3. Electronic Cards / Apple Pay */}
-                      <label
-                        className={`flex items-start justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                          hasCard
-                            ? 'bg-emerald-50/60 border-emerald-300 text-stone-900'
-                            : 'bg-stone-50 border-stone-200 text-stone-500'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <span className="font-bold text-xs block">💳 مدى / فيزا / Apple Pay</span>
-                          <span className="text-[10px] text-stone-500 block leading-relaxed">
-                            دفع إلكتروني فوري عبر بوابة الدفع المعتمدة
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={hasCard}
-                          onChange={(e) =>
-                            togglePaymentOption(
-                              'card',
-                              'بطاقات مدى / فيزا / Apple Pay',
-                              e.target.checked
-                            )
-                          }
-                          className="w-4 h-4 rounded text-emerald-600 cursor-pointer mt-0.5 shrink-0"
-                        />
-                      </label>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">اسم البنك (للتحويل البنكي)</label>
-                <input
-                  type="text"
-                  value={editableSettings.bankDetails?.bankName || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      bankDetails: {
-                        ...editableSettings.bankDetails,
-                        bankName: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">اسم صاحب الحساب / المؤسسة</label>
-                <input
-                  type="text"
-                  value={editableSettings.bankDetails?.accountHolder || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      bankDetails: {
-                        ...editableSettings.bankDetails,
-                        accountHolder: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-stone-700 mb-1">رقم الآيبان (IBAN)</label>
-                <input
-                  type="text"
-                  value={editableSettings.bankDetails?.iban || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      bankDetails: {
-                        ...editableSettings.bankDetails,
-                        iban: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              {/* Anti-Cancellation COD City Restriction */}
-              <div className="sm:col-span-2 pt-2 border-t border-stone-100">
-                <label className="flex items-start justify-between p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200 cursor-pointer">
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-stone-900 flex items-center gap-1.5">
-                      <span>حصر الدفع عند الاستلام (COD) داخل مدينة المتجر فقط</span>
-                      <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-md text-[10px] font-bold">
-                        تجنب خسائر الشحن والإلغاء
-                      </span>
-                    </span>
-                    <span className="text-stone-500 text-[11px] leading-relaxed block">
-                      عند تفعيل هذا الخيار، سيتم إخفاء وسيلة "الدفع عند الاستلام" تلقائياً لأي عميل يطلب من خارج مدينة متجرك ({editableSettings.city || 'العلا / الرياض'}) وإلزامه بالدفع الإلكتروني أو التحويل البنكي لضمان جدية الشحنة وعدم إلغائها بعد الإرسال.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(editableSettings.restrictCodToStoreCity)}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        restrictCodToStoreCity: e.target.checked,
-                      })
-                    }
-                    className="w-5 h-5 rounded text-amber-600 cursor-pointer mt-1"
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <div className="border-b border-stone-100 pb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-blue-600" />
-                  <span>بوابة الدفع الإلكتروني المعتمدة (Online Payment Gateway)</span>
-                </h3>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  قبول بطاقات مدى (mada)، Apple Pay، Visa، و Mastercard مع توثيق الحماية المصرفية الثلاثية (3D Secure)
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>معتمد من البنك المركزي السعودي (SAMA)</span>
-              </div>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              <label className="flex items-center justify-between p-3 rounded-2xl bg-stone-50 border border-stone-200 cursor-pointer">
-                <div>
-                  <span className="font-bold text-stone-900 block">تفعيل الدفع الإلكتروني بالبطاقات و Apple Pay</span>
-                  <span className="text-stone-500 text-[11px]">إتاحة خيار الدفع الإلكتروني لعملائك في صفحة إنهاء الطلب</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={editableSettings.enableOnlinePayments !== false}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    const currentMethods = Array.isArray(editableSettings.paymentMethods)
-                      ? editableSettings.paymentMethods
-                      : [
-                          'الدفع عند الاستلام (Cash on Delivery)',
-                          'تحويل بنكي فوري (Bank Transfer)',
-                          'بطاقات مدى / فيزا / Apple Pay',
-                        ];
-                    const withoutCard = currentMethods.filter(
-                      (m) =>
-                        !(
-                          m.includes('مدى') ||
-                          m.includes('بطاق') ||
-                          m.toLowerCase().includes('card') ||
-                          m.toLowerCase().includes('apple')
-                        )
-                    );
-                    const nextMethods = checked
-                      ? [...withoutCard, 'بطاقات مدى / فيزا / Apple Pay']
-                      : withoutCard.length > 0
-                      ? withoutCard
-                      : ['الدفع عند الاستلام (Cash on Delivery)'];
-                    setEditableSettings({
-                      ...editableSettings,
-                      enableOnlinePayments: checked,
-                      paymentMethods: nextMethods,
-                    });
-                  }}
-                  className="w-5 h-5 rounded text-emerald-600 cursor-pointer"
-                />
-              </label>
-
-              {/* Paylink Gateway Configuration */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-blue-600" />
-                    <span>تفعيل بايلينك التجريبي بنقرة واحدة ⚡</span>
-                  </span>
-                  <p className="text-blue-800 text-[11px] leading-relaxed">
-                    استخدم بيانات بيئة الفحص التجريبية الرسمية لبايلينك لتجربة مدى و Apple Pay الوهمية فوراً بدون رسوم شهرية.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditableSettings({
-                      ...editableSettings,
-                      enableOnlinePayments: true,
-                      paymentLinkProvider: 'paylink',
-                      paylinkTestMode: true,
-                      paylinkApiId: 'APP_ID_1123453311',
-                      paylinkSecretKey: '0662abb5-13c7-38ab-cd12-236e58f43766',
-                    });
-                    alert('تم تفعيل بيئة الفحص التجريبية لبايلينك بنجاح! يمكنك الآن تجربة الدفع ببطاقات بايلينك الاختبارية.');
-                  }}
-                  className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shrink-0 cursor-pointer shadow-xs transition-colors"
-                >
-                  تفعيل تجربة بايلينك ⚡
-                </button>
-              </div>
-
-                  <div className="border border-stone-200 rounded-2xl p-3.5 bg-stone-50 space-y-2">
-                    <div className="flex items-center justify-between cursor-pointer" onClick={() => setShowPaylinkGuide(!showPaylinkGuide)}>
-                      <span className="font-bold text-stone-800 flex items-center gap-1.5">
-                        <span>💡 كيف أحصل على بيانات API من بايلينك لتحصيل أموالي؟</span>
-                      </span>
-                      <span className="text-xs text-blue-600 font-bold hover:underline">
-                        {showPaylinkGuide ? 'إخفاء الدليل ▲' : 'عرض الخطوات ▼'}
-                      </span>
-                    </div>
-
-                    {showPaylinkGuide && (
-                      <div className="pt-2 border-t border-stone-200 text-stone-700 space-y-2 text-[11px] leading-relaxed">
-                        <div className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">1</span>
-                          <span>
-                            سجل حساب في بايلينك عبر الرابط الرسمي:{' '}
-                            <a
-                              href="https://paylink.sa"
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-600 font-bold underline inline-flex items-center gap-0.5"
-                            >
-                              <span>بوابة بايلينك (paylink.sa)</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </span>
-                        </div>
-                        <div className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">2</span>
-                          <span>من لوحة التحكم ادخل على <strong>إعدادات الحساب</strong> ثم <strong>مفاتيح الربط البرمجي (API Settings)</strong>.</span>
-                        </div>
-                        <div className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">3</span>
-                          <span>انسخ <strong>API ID</strong> و <strong>Secret Key</strong> والصقهما في الحقول المخصصة بالأسفل.</span>
-                        </div>
+                        {editableSettings.logoUrl ? (
+                          <img
+                            src={editableSettings.logoUrl}
+                            alt="Logo"
+                            className="w-full h-full object-contain p-1"
+                          />
+                        ) : (
+                          <span>{editableSettings.logoLetter || 'S'}</span>
+                        )}
                       </div>
-                    )}
+                      <div>
+                        <div className="font-bold text-stone-900">شعار المتجر (Logo)</div>
+                        <p className="text-[11px] text-stone-500 mt-0.5">
+                          ارفع صورة شعار متجرك بخلفية شفافة أو بيضاء لظهور أنيق في الواجهة والفواتير
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="px-3.5 py-2 bg-white hover:bg-stone-100 border border-stone-200 rounded-xl font-bold text-stone-700 flex items-center gap-1.5 cursor-pointer transition-colors">
+                        <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>{uploadingStoreLogo ? 'جاري الرفع...' : 'رفع الشعار'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={onStoreLogoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {editableSettings.logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditableSettings({ ...editableSettings, logoUrl: '' })
+                          }
+                          className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl cursor-pointer transition-colors"
+                          title="إزالة الشعار"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-stone-700 mb-1">
-                        معرف التطبيق (Paylink API ID)
+                  {/* Primary Store Info Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        اسم المتجر
                       </label>
                       <input
                         type="text"
-                        placeholder="APP_ID_..."
-                        value={editableSettings.paylinkApiId || ''}
-                        onChange={(e) => {
-                          const val = e.target.value.trim();
+                        required
+                        value={editableSettings.storeName}
+                        onChange={(e) =>
                           setEditableSettings({
                             ...editableSettings,
-                            paylinkApiId: val,
-                            paylinkTestMode: val.startsWith('APP_ID_') ? true : editableSettings.paylinkTestMode,
-                          });
-                        }}
-                        className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono text-xs focus:outline-none"
+                            storeName: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">العملة</label>
+                      <input
+                        type="text"
+                        value={editableSettings.currency}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            currency: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        وصف المتجر المختصر (Tagline)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.tagline}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            tagline: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        مدينة المتجر الرئيسية
+                      </label>
+                      <select
+                        value={editableSettings.city || editableSettings.geoCity || 'الرياض'}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            city: e.target.value,
+                            geoCity: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+                      >
+                        {Object.keys(SAUDI_CITIES_GEO).map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        عنوان البانر الترحيبي (Hero Title)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.heroTitle || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            heroTitle: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        شريط الإعلانات العلوي (Announcement Bar)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.announcementText}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            announcementText: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Contact & Social Card */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-stone-900">
+                        قنوات التواصل وحسابات السوشيال ميديا
+                      </h4>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        تُستخدم لاستقبال طلبات العملاء وإظهارها في أسفل المتجر والفاتورة
+                      </p>
+                    </div>
+                    {onOpenWhatsAppConnect && (
+                      <button
+                        type="button"
+                        onClick={onOpenWhatsAppConnect}
+                        className={`text-xs font-bold px-3 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer self-start sm:self-auto ${
+                          isWhatsAppConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>
+                          {isWhatsAppConnected ? 'واتساب متصل بالخلفية' : 'ربط واتساب (QR)'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        رقم الواتساب لاستقبال الطلبات (دولي بدون +)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.whatsappNumber}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            whatsappNumber: normalizeArabicDigits(e.target.value),
+                          })
+                        }
+                        placeholder="9665XXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                         dir="ltr"
                       />
                     </div>
+
                     <div>
-                      <label className="block font-bold text-stone-700 mb-1">
-                        المفتاح السري (Paylink Secret Key)
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        البريد الإلكتروني لخدمة العملاء
                       </label>
                       <input
-                        type="password"
-                        placeholder="••••••••••••••••"
-                        value={editableSettings.paylinkSecretKey || ''}
-                        onChange={(e) => {
+                        type="email"
+                        value={editableSettings.supportEmail}
+                        onChange={(e) =>
                           setEditableSettings({
                             ...editableSettings,
-                            paylinkSecretKey: e.target.value.trim(),
-                          });
-                        }}
-                        className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono text-xs focus:outline-none"
+                            supportEmail: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        حساب انستقرام (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.instagramHandle || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            instagramHandle: e.target.value,
+                          })
+                        }
+                        placeholder="@yourstore"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        حساب تيك توك (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.tiktokHandle || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            tiktokHandle: e.target.value,
+                          })
+                        }
+                        placeholder="@yourstore"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                         dir="ltr"
                       />
                     </div>
                   </div>
+                </div>
+              </div>
+            )}
 
-              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-amber-900">
-                <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="text-[11px] leading-relaxed space-y-1">
-                  <span className="font-bold block">إخلاء مسؤولية المنصة وحماية الحساب البنكي:</span>
+            {/* ============================================================== */}
+            {/* SECTION 2: PAYMENTS & BANK TRANSFER (FLAGSHIP REDESIGN)        */}
+            {/* ============================================================== */}
+            {activeSection === 'payments' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* Header & Summary Strip */}
+                <div className="bg-white p-5 sm:p-6 rounded-3xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[#2563EB]" />
+                      <span>وسائل الدفع والتحويل البنكي</span>
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      فعّل طرق الدفع المناسبة لمتجرك، وأدخل رقم الآيبان أو اربط بوابة الدفع الإلكتروني (بايلينك أو ميسّر)
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={bankStatus.tone}
+                      label={`التحويل البنكي: ${bankStatus.label}`}
+                    />
+                    <StatusBadge
+                      tone={
+                        activeOnlineProvider === 'moyasar'
+                          ? moyasarStatus.tone
+                          : paylinkStatus.tone
+                      }
+                      label={`الدفع الإلكتروني (${
+                        activeOnlineProvider === 'moyasar' ? 'ميسّر' : 'بايلينك'
+                      }): ${
+                        activeOnlineProvider === 'moyasar'
+                          ? moyasarStatus.label
+                          : paylinkStatus.label
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* CARD 1: BANK TRANSFER / IBAN */}
+                <div className="bg-white rounded-3xl border border-stone-200 overflow-hidden shadow-2xs">
+                  <div className="p-5 sm:p-6 flex items-start sm:items-center justify-between gap-4 border-b border-stone-100">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-black text-stone-900">
+                            التحويل البنكي (IBAN)
+                          </h4>
+                          <StatusBadge tone={bankStatus.tone} label={bankStatus.label} />
+                        </div>
+                        <p className="text-xs text-stone-500 mt-0.5">
+                          يحوّل العميل المبلغ لحسابك البنكي مباشرة ويرفق صورة الإيصال للمراجعة والاعتماد
+                        </p>
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={hasBank}
+                      onChange={(checked) =>
+                        togglePaymentOption(
+                          'bank',
+                          'تحويل بنكي فوري (Bank Transfer)',
+                          checked
+                        )
+                      }
+                      ariaLabel="تفعيل التحويل البنكي"
+                    />
+                  </div>
+
+                  {hasBank && (
+                    <div className="p-5 sm:p-6 space-y-5">
+                      {/* Warning if IBAN missing or placeholder */}
+                      {ibanValidation.status !== 'valid' && (
+                        <div
+                          className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${
+                            ibanValidation.status === 'placeholder' ||
+                            ibanValidation.status === 'invalid'
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : 'bg-blue-50 border-blue-200 text-blue-900'
+                          }`}
+                        >
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                          <div className="space-y-0.5">
+                            <span className="font-bold block">
+                              {ibanValidation.status === 'placeholder'
+                                ? 'تنبيه: رقم الآيبان الحالي افتراضي ولن يظهر للعملاء'
+                                : ibanValidation.status === 'invalid'
+                                ? 'تحقق من صيغة رقم الآيبان'
+                                : 'أكمل بيانات حسابك البنكي ليظهر للعملاء'}
+                            </span>
+                            <p className="text-[11px] leading-relaxed">
+                              {ibanValidation.message}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                        {/* Left: Bank Transfer Form Fields */}
+                        <div className="space-y-4 text-xs">
+                          <div>
+                            <label className="block font-bold text-stone-800 mb-1.5">
+                              اسم البنك <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={bankDetailsSafe.bankName}
+                              onChange={(e) =>
+                                updateBankDetails({ bankName: e.target.value })
+                              }
+                              placeholder="مثال: مصرف الراجحي"
+                              className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-emerald-500 focus:outline-none"
+                            />
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {SAUDI_BANKS_PRESETS.map((bank) => (
+                                <button
+                                  key={bank}
+                                  type="button"
+                                  onClick={() => updateBankDetails({ bankName: bank })}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                    bankDetailsSafe.bankName === bank
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                      : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                                  }`}
+                                >
+                                  {bank}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block font-bold text-stone-800 mb-1.5">
+                              اسم صاحب الحساب / المؤسسة <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={bankDetailsSafe.accountHolder}
+                              onChange={(e) =>
+                                updateBankDetails({ accountHolder: e.target.value })
+                              }
+                              placeholder="مثال: مؤسسة متجر النور للتجارة"
+                              className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="font-bold text-stone-800">
+                                رقم الآيبان (IBAN) <span className="text-rose-500">*</span>
+                              </label>
+                              <span
+                                className={`text-[10px] font-mono font-bold ${
+                                  ibanValidation.status === 'valid'
+                                    ? 'text-emerald-600'
+                                    : ibanValidation.status === 'invalid' ||
+                                      ibanValidation.status === 'placeholder'
+                                    ? 'text-amber-600'
+                                    : 'text-stone-400'
+                                }`}
+                              >
+                                {ibanValidation.status === 'valid'
+                                  ? 'آيبان صالح ✓'
+                                  : `${ibanValidation.clean.length} / 24 خانة (SA + 22 رقماً)`}
+                              </span>
+                            </div>
+                            <div className="relative">
+                              <input
+                                type="text"
+                                value={bankDetailsSafe.iban}
+                                onChange={(e) => {
+                                  const cleaned = normalizeIban(e.target.value);
+                                  updateBankDetails({ iban: cleaned });
+                                }}
+                                placeholder="SA0380000000608010167519"
+                                maxLength={34}
+                                className={`w-full px-3.5 py-2.5 bg-stone-50 border rounded-xl font-mono text-xs tracking-wider focus:bg-white focus:outline-none ${
+                                  ibanValidation.status === 'valid'
+                                    ? 'border-emerald-300 focus:border-emerald-500'
+                                    : ibanValidation.status === 'invalid' ||
+                                      ibanValidation.status === 'placeholder'
+                                    ? 'border-amber-300 focus:border-amber-500'
+                                    : 'border-stone-200 focus:border-blue-500'
+                                }`}
+                                dir="ltr"
+                              />
+                            </div>
+                            <p className="text-[11px] text-stone-400 mt-1">
+                              مثال لصيغة الآيبان السعودي:{' '}
+                              <span className="font-mono" dir="ltr">
+                                SA03 8000 0000 6080 1016 7519
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Right: Live Checkout Preview */}
+                        <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-black text-stone-700 flex items-center gap-1.5">
+                              <Eye className="w-3.5 h-3.5 text-blue-600" />
+                              <span>معاينة ما سيراه العميل عند الدفع</span>
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-500 font-bold">
+                              Checkout Preview
+                            </span>
+                          </div>
+
+                          <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-2xs">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-stone-900">
+                                {bankDetailsSafe.bankName.trim() || 'اسم البنك غير محدد'}
+                              </span>
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                                الحساب الرسمي
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-stone-600">
+                              <span>المستفيد: </span>
+                              <span className="font-bold text-stone-900">
+                                {bankDetailsSafe.accountHolder.trim() ||
+                                  editableSettings.storeName ||
+                                  'اسم صاحب الحساب'}
+                              </span>
+                            </div>
+
+                            {ibanValidation.status === 'valid' ? (
+                              <div className="flex items-center justify-between gap-2 bg-stone-50 px-3 py-2.5 rounded-xl border border-stone-200">
+                                <code
+                                  className="text-xs font-mono font-bold text-stone-900 tracking-wide break-all"
+                                  dir="ltr"
+                                >
+                                  {formatIbanGroups(ibanValidation.clean)}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopy('preview_iban', ibanValidation.clean)
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-[11px] font-bold text-stone-700 flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  {copiedKey === 'preview_iban' ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                      <span>نُسخ</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>نسخ</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="p-2.5 rounded-xl bg-amber-50 border border-dashed border-amber-300 text-[11px] text-amber-800 text-center font-semibold">
+                                سيظهر رقم الآيبان هنا فور إدخال آيبان حقيقي صالح
+                              </div>
+                            )}
+
+                            <p className="text-[10px] text-stone-400 leading-relaxed">
+                              بعد التحويل يُطلب من العميل إرفاق صورة إيصال التحويل لتأكيد الطلب من لوحة التحكم.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* ONLINE PAYMENT GATEWAYS MASTER TOGGLE & PROVIDER CARDS */}
+                <div className="bg-white rounded-3xl border border-stone-200 overflow-hidden shadow-2xs">
+                  <div className="p-5 sm:p-6 flex items-start sm:items-center justify-between gap-4 border-b border-stone-100">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
+                        <CreditCard className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-black text-stone-900">
+                            الدفع الإلكتروني (مدى · Apple Pay · Visa · Mastercard)
+                          </h4>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>SAMA 3D Secure</span>
+                          </span>
+                        </div>
+                        <p className="text-xs text-stone-500 mt-0.5">
+                          اختر بوابة الدفع المعتمدة لمتجرك (بايلينك أو ميسّر) وأدخل مفاتيح الربط البرمجي
+                        </p>
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={hasCard}
+                      accent="blue"
+                      onChange={(checked) =>
+                        togglePaymentOption(
+                          'card',
+                          'بطاقات مدى / فيزا / Apple Pay',
+                          checked
+                        )
+                      }
+                      ariaLabel="تفعيل الدفع الإلكتروني"
+                    />
+                  </div>
+
+                  {hasCard && (
+                    <div className="p-5 sm:p-6 space-y-5">
+                      {/* Active Provider Selector */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => selectOnlineGateway('paylink')}
+                          className={`p-4 rounded-2xl border-2 text-right transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                            activeOnlineProvider === 'paylink'
+                              ? 'border-blue-600 bg-blue-50/40 shadow-2xs'
+                              : 'border-stone-200 bg-stone-50/60 hover:bg-white'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-black text-sm text-stone-900">
+                                بايلينك (Paylink)
+                              </span>
+                              <StatusBadge
+                                tone={paylinkStatus.tone}
+                                label={paylinkStatus.label}
+                              />
+                            </div>
+                            <p className="text-[11px] text-stone-500 leading-relaxed">
+                              فواتير دفع فورية، مدى و Apple Pay، بدون رسوم شهرية
+                            </p>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 ${
+                              activeOnlineProvider === 'paylink'
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-stone-300 bg-white'
+                            }`}
+                          >
+                            {activeOnlineProvider === 'paylink' && (
+                              <Check className="w-3 h-3" />
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => selectOnlineGateway('moyasar')}
+                          className={`p-4 rounded-2xl border-2 text-right transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                            activeOnlineProvider === 'moyasar'
+                              ? 'border-blue-600 bg-blue-50/40 shadow-2xs'
+                              : 'border-stone-200 bg-stone-50/60 hover:bg-white'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-black text-sm text-stone-900">
+                                ميسّر (Moyasar)
+                              </span>
+                              <StatusBadge
+                                tone={moyasarStatus.tone}
+                                label={moyasarStatus.label}
+                              />
+                            </div>
+                            <p className="text-[11px] text-stone-500 leading-relaxed">
+                              نموذج دفع مدمج داخل المتجر لمدى و Apple Pay و STC Pay
+                            </p>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 ${
+                              activeOnlineProvider === 'moyasar'
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-stone-300 bg-white'
+                            }`}
+                          >
+                            {activeOnlineProvider === 'moyasar' && (
+                              <Check className="w-3 h-3" />
+                            )}
+                          </span>
+                        </button>
+                      </div>
+
+                      {/* PAYLINK CONFIGURATION PANEL */}
+                      {activeOnlineProvider === 'paylink' && (
+                        <div className="rounded-2xl border border-stone-200 bg-stone-50/60 p-4 sm:p-5 space-y-4 text-xs">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200/70 pb-3">
+                            <div>
+                              <h5 className="font-black text-stone-900 text-sm">
+                                إعدادات بوابة بايلينك (Paylink.sa)
+                              </h5>
+                              <p className="text-[11px] text-stone-500">
+                                اختر بيئة التشغيل (مباشر أو تجريبي) وأدخل مفاتيح API من حسابك
+                              </p>
+                            </div>
+
+                            {/* Explicit Live vs Sandbox Mode Toggle (Fixes P0 #5) */}
+                            <div className="inline-flex items-center bg-white p-1 rounded-xl border border-stone-200 self-start sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    paylinkTestMode: true,
+                                  });
+                                  setPaylinkVerifyStatus(null);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                  paylinkIsTest
+                                    ? 'bg-blue-600 text-white shadow-2xs'
+                                    : 'text-stone-600 hover:bg-stone-50'
+                                }`}
+                              >
+                                تجريبي (Sandbox)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    paylinkTestMode: false,
+                                  });
+                                  setPaylinkVerifyStatus(null);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                  !paylinkIsTest
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : 'text-stone-600 hover:bg-stone-50'
+                                }`}
+                              >
+                                مباشر (Live)
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Collapsible Step-by-Step Guide */}
+                          <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setShowPaylinkGuide(!showPaylinkGuide)}
+                              className="w-full px-4 py-3 flex items-center justify-between text-right font-bold text-stone-800 hover:bg-stone-50 transition-colors cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                                <span>خطوات الحصول على مفاتيح الربط من بايلينك</span>
+                              </span>
+                              {showPaylinkGuide ? (
+                                <ChevronUp className="w-4 h-4 text-stone-400" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-stone-400" />
+                              )}
+                            </button>
+                            {showPaylinkGuide && (
+                              <div className="px-4 pb-4 pt-1 border-t border-stone-100 text-stone-600 space-y-2 text-[11px] leading-relaxed">
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    1
+                                  </span>
+                                  <span>
+                                    افتح حساب تاجر في{' '}
+                                    <a
+                                      href="https://paylink.sa"
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-blue-600 font-bold underline inline-flex items-center gap-0.5"
+                                    >
+                                      <span>paylink.sa</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  </span>
+                                </div>
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    2
+                                  </span>
+                                  <span>
+                                    انتقل إلى <strong>إعدادات الحساب</strong> ثم{' '}
+                                    <strong>مفاتيح API (API Settings)</strong> وانسخ{' '}
+                                    <strong>API ID</strong> و <strong>Secret Key</strong>.
+                                  </span>
+                                </div>
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    3
+                                  </span>
+                                  <span>
+                                    أضف رابط Webhook الموضح أدناه في إعدادات الإشعارات لدى بايلينك ثم اضغط{' '}
+                                    <strong>حفظ التغييرات</strong>.
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Paylink Keys */}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block font-bold text-stone-700 mb-1.5">
+                                معرف التطبيق (Paylink API ID)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="APP_ID_..."
+                                value={editableSettings.paylinkApiId || ''}
+                                onChange={(e) => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    paylinkApiId: e.target.value.trim(),
+                                  });
+                                  setPaylinkVerifyStatus(null);
+                                }}
+                                className="w-full px-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs focus:border-blue-500 focus:outline-none"
+                                dir="ltr"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block font-bold text-stone-700 mb-1.5">
+                                المفتاح السري (Paylink Secret Key)
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showPaylinkSecret ? 'text' : 'password'}
+                                  placeholder="••••••••••••••••••••••••"
+                                  value={editableSettings.paylinkSecretKey || ''}
+                                  onChange={(e) => {
+                                    setEditableSettings({
+                                      ...editableSettings,
+                                      paylinkSecretKey: e.target.value.trim(),
+                                    });
+                                    setPaylinkVerifyStatus(null);
+                                  }}
+                                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs focus:border-blue-500 focus:outline-none"
+                                  dir="ltr"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPaylinkSecret(!showPaylinkSecret)}
+                                  className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+                                  title={showPaylinkSecret ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                                >
+                                  {showPaylinkSecret ? (
+                                    <EyeOff className="w-4 h-4" />
+                                  ) : (
+                                    <Eye className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Paylink Webhook URL */}
+                          <div className="bg-white p-3.5 rounded-2xl border border-stone-200 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-stone-700 flex items-center gap-1.5">
+                                <Webhook className="w-3.5 h-3.5 text-blue-600" />
+                                <span>رابط إشعارات الدفع (Paylink Webhook URL)</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy('paylink_wh', paylinkWebhookUrl)}
+                                className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                {copiedKey === 'paylink_wh' ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                    <span>تم النسخ</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>نسخ الرابط</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <code
+                              className="block text-[11px] font-mono text-stone-600 bg-stone-50 px-3 py-2 rounded-xl border border-stone-200/80 break-all"
+                              dir="ltr"
+                            >
+                              {paylinkWebhookUrl}
+                            </code>
+                          </div>
+
+                          {/* Actions: Verify Keys + One-Click Sandbox */}
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={handleVerifyPaylinkKeys}
+                              className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>التحقق من صحة المفاتيح</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextMethods = ensureCardMethodInList(
+                                  currentMethods,
+                                  true
+                                );
+                                setEditableSettings({
+                                  ...editableSettings,
+                                  enableOnlinePayments: true,
+                                  paymentLinkProvider: 'paylink',
+                                  paymentMethods: nextMethods,
+                                  paylinkTestMode: true,
+                                  paylinkApiId: 'APP_ID_1123453311',
+                                  paylinkSecretKey:
+                                    '0662abb5-13c7-38ab-cd12-236e58f43766',
+                                });
+                                setPaylinkVerifyStatus({
+                                  type: 'success',
+                                  message:
+                                    'تم تعبئة مفاتيح بايلينك التجريبية (Sandbox) وتفعيل الدفع الإلكتروني. اضغط "حفظ التغييرات" لاعتمادها.',
+                                });
+                              }}
+                              className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>تعبئة مفاتيح الاختبار السريع (Sandbox)</span>
+                            </button>
+                          </div>
+
+                          {paylinkVerifyStatus && (
+                            <div
+                              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                                paylinkVerifyStatus.type === 'success'
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : paylinkVerifyStatus.type === 'warning'
+                                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                  : 'bg-rose-50 border-rose-200 text-rose-800'
+                              }`}
+                            >
+                              {paylinkVerifyStatus.type === 'success' ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                              ) : (
+                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              )}
+                              <span>{paylinkVerifyStatus.message}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* MOYASAR CONFIGURATION PANEL */}
+                      {activeOnlineProvider === 'moyasar' && (
+                        <div className="rounded-2xl border border-stone-200 bg-stone-50/60 p-4 sm:p-5 space-y-4 text-xs">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200/70 pb-3">
+                            <div>
+                              <h5 className="font-black text-stone-900 text-sm">
+                                إعدادات بوابة ميسّر (Moyasar)
+                              </h5>
+                              <p className="text-[11px] text-stone-500">
+                                اختر بيئة التشغيل وأدخل المفتاح العام والمفتاح السري من لوحة تحكم ميسّر
+                              </p>
+                            </div>
+
+                            {/* Explicit Live vs Sandbox Toggle */}
+                            <div className="inline-flex items-center bg-white p-1 rounded-xl border border-stone-200 self-start sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    moyasarTestMode: true,
+                                  });
+                                  setMoyasarVerifyStatus(null);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                  moyasarIsTest
+                                    ? 'bg-blue-600 text-white shadow-2xs'
+                                    : 'text-stone-600 hover:bg-stone-50'
+                                }`}
+                              >
+                                تجريبي (Test)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    moyasarTestMode: false,
+                                  });
+                                  setMoyasarVerifyStatus(null);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                  !moyasarIsTest
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : 'text-stone-600 hover:bg-stone-50'
+                                }`}
+                              >
+                                مباشر (Live)
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Collapsible Step-by-Step Guide */}
+                          <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setShowMoyasarGuide(!showMoyasarGuide)}
+                              className="w-full px-4 py-3 flex items-center justify-between text-right font-bold text-stone-800 hover:bg-stone-50 transition-colors cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                                <span>خطوات الحصول على مفاتيح الربط من ميسّر</span>
+                              </span>
+                              {showMoyasarGuide ? (
+                                <ChevronUp className="w-4 h-4 text-stone-400" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-stone-400" />
+                              )}
+                            </button>
+                            {showMoyasarGuide && (
+                              <div className="px-4 pb-4 pt-1 border-t border-stone-100 text-stone-600 space-y-2 text-[11px] leading-relaxed">
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    1
+                                  </span>
+                                  <span>
+                                    سجل الدخول في{' '}
+                                    <a
+                                      href="https://dashboard.moyasar.com"
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-blue-600 font-bold underline inline-flex items-center gap-0.5"
+                                    >
+                                      <span>لوحة تحكم ميسّر (dashboard.moyasar.com)</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  </span>
+                                </div>
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    2
+                                  </span>
+                                  <span>
+                                    انتقل إلى <strong>Settings → API Keys</strong> وانسخ{' '}
+                                    <strong>Publishable Key</strong> (يبدأ بـ{' '}
+                                    <code dir="ltr">pk_</code>) و{' '}
+                                    <strong>Secret Key</strong> (يبدأ بـ{' '}
+                                    <code dir="ltr">sk_</code>).
+                                  </span>
+                                </div>
+                                <div className="flex items-start gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
+                                    3
+                                  </span>
+                                  <span>
+                                    من قسم <strong>Webhooks</strong> أضف رابط Webhook الموضح أدناه لتحديث حالة الطلبات تلقائياً.
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Moyasar Keys */}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block font-bold text-stone-700 mb-1.5">
+                                المفتاح العام (Publishable Key)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder={
+                                  moyasarIsTest ? 'pk_test_...' : 'pk_live_...'
+                                }
+                                value={editableSettings.moyasarPublishableKey || ''}
+                                onChange={(e) => {
+                                  setEditableSettings({
+                                    ...editableSettings,
+                                    moyasarPublishableKey: e.target.value.trim(),
+                                  });
+                                  setMoyasarVerifyStatus(null);
+                                }}
+                                className="w-full px-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs focus:border-blue-500 focus:outline-none"
+                                dir="ltr"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block font-bold text-stone-700 mb-1.5">
+                                المفتاح السري (Secret Key)
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showMoyasarSecret ? 'text' : 'password'}
+                                  placeholder={
+                                    moyasarIsTest ? 'sk_test_...' : 'sk_live_...'
+                                  }
+                                  value={editableSettings.moyasarSecretKey || ''}
+                                  onChange={(e) => {
+                                    setEditableSettings({
+                                      ...editableSettings,
+                                      moyasarSecretKey: e.target.value.trim(),
+                                    });
+                                    setMoyasarVerifyStatus(null);
+                                  }}
+                                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs focus:border-blue-500 focus:outline-none"
+                                  dir="ltr"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowMoyasarSecret(!showMoyasarSecret)}
+                                  className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+                                  title={showMoyasarSecret ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                                >
+                                  {showMoyasarSecret ? (
+                                    <EyeOff className="w-4 h-4" />
+                                  ) : (
+                                    <Eye className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Moyasar Webhook URL */}
+                          <div className="bg-white p-3.5 rounded-2xl border border-stone-200 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-stone-700 flex items-center gap-1.5">
+                                <Webhook className="w-3.5 h-3.5 text-blue-600" />
+                                <span>رابط إشعارات الدفع (Moyasar Webhook URL)</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy('moyasar_wh', moyasarWebhookUrl)}
+                                className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                {copiedKey === 'moyasar_wh' ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                    <span>تم النسخ</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>نسخ الرابط</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <code
+                              className="block text-[11px] font-mono text-stone-600 bg-stone-50 px-3 py-2 rounded-xl border border-stone-200/80 break-all"
+                              dir="ltr"
+                            >
+                              {moyasarWebhookUrl}
+                            </code>
+                          </div>
+
+                          {/* Verify Keys Action */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={handleVerifyMoyasarKeys}
+                              className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>التحقق من صحة مفاتيح ميسّر</span>
+                            </button>
+                          </div>
+
+                          {moyasarVerifyStatus && (
+                            <div
+                              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                                moyasarVerifyStatus.type === 'success'
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : moyasarVerifyStatus.type === 'warning'
+                                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                  : 'bg-rose-50 border-rose-200 text-rose-800'
+                              }`}
+                            >
+                              {moyasarVerifyStatus.type === 'success' ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                              ) : (
+                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              )}
+                              <span>{moyasarVerifyStatus.message}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* CARD 3: CASH ON DELIVERY (COD) */}
+                <div className="bg-white rounded-3xl border border-stone-200 overflow-hidden shadow-2xs">
+                  <div className="p-5 sm:p-6 flex items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                        <Banknote className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-black text-stone-900">
+                            الدفع عند الاستلام (Cash on Delivery)
+                          </h4>
+                          <StatusBadge
+                            tone={hasCod ? 'connected' : 'disabled'}
+                            label={hasCod ? 'مفعّل' : 'معطّل'}
+                          />
+                        </div>
+                        <p className="text-xs text-stone-500 mt-0.5">
+                          يدفع العميل نقداً أو بالشبكة للمندوب لحظة استلام الطلب
+                        </p>
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={hasCod}
+                      onChange={(checked) =>
+                        togglePaymentOption(
+                          'cod',
+                          'الدفع عند الاستلام (Cash on Delivery)',
+                          checked
+                        )
+                      }
+                      ariaLabel="تفعيل الدفع عند الاستلام"
+                    />
+                  </div>
+
+                  {hasCod && (
+                    <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-stone-100">
+                      <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 flex items-start justify-between gap-4">
+                        <div className="space-y-1 text-xs">
+                          <span className="font-bold text-stone-900 block">
+                            حصر الدفع عند الاستلام داخل مدينة المتجر فقط ({editableSettings.city || editableSettings.geoCity || 'الرياض'})
+                          </span>
+                          <p className="text-[11px] text-stone-600 leading-relaxed">
+                            يُخفي خيار الدفع عند الاستلام تلقائياً للطلبات من خارج مدينتك لتقليل المرتجعات وإلزام العميل بالدفع المسبق.
+                          </p>
+                        </div>
+                        <ToggleSwitch
+                          checked={Boolean(editableSettings.restrictCodToStoreCity)}
+                          accent="amber"
+                          onChange={(checked) =>
+                            setEditableSettings({
+                              ...editableSettings,
+                              restrictCodToStoreCity: checked,
+                            })
+                          }
+                          ariaLabel="حصر الدفع عند الاستلام داخل مدينة المتجر"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Calm SAMA / Security Note */}
+                <div className="px-4 py-3 rounded-2xl bg-stone-50 border border-stone-200 flex items-start gap-2.5 text-[11px] text-stone-500 leading-relaxed">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <p>
-                    تتم عمليات الدفع مباشرة بين العميل وحساب التاجر لدى بوابة الدفع الرسمية (Paylink) المعتمدة والمرخصة من البنك المركزي السعودي (SAMA). لا تتحمل المنصة أي مسؤولية مالية أو تشغيلية أو قانونية تجاه العمليات والنزاعات البنكية والمبالغ المستردة، ولا يتم تخزين أو معالجة أي بيانات بطاقات ائتمانية على خوادم المتجر.
+                    تتم عمليات الدفع الإلكتروني مباشرة بين العميل وبوابة الدفع المرخصة من البنك المركزي السعودي (SAMA)، ولا يتم تخزين أي بيانات بطاقات ائتمانية على خوادم المتجر.
                   </p>
                 </div>
               </div>
-            </div>
-          </div>
+            )}
 
-          {/* Real-time Order Notifications Hub */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-                  <span className="p-1.5 rounded-xl bg-amber-500/10 text-amber-600">
-                    <Bell className="w-4 h-4" />
-                  </span>
-                  <span>مركز التنبيهات وإشعارات الطلبات الفورية (Order Notification Hub)</span>
-                </h3>
-                <p className="text-xs text-stone-500 mt-1">
-                  استقبل تنبيهات مباشرة ولحظية لمتجرك فور إتمام العميل للطلب — حتى لو أغلق المتصفح أو لم يرسل رسالة واتساب
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold shrink-0 self-start sm:self-auto">
-                <Radio className="w-3 h-3 text-emerald-500 animate-pulse" />
-                <span>تنبيه آلي مباشر</span>
-              </div>
-            </div>
+            {/* ============================================================== */}
+            {/* SECTION 3: DELIVERY, SHIPPING & PICKUP                         */}
+            {/* ============================================================== */}
+            {activeSection === 'shipping' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* Shipping Rates & Estimation */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                      <Truck className="w-4 h-4 text-[#2563EB]" />
+                      <span>أسعار ومدة الشحن</span>
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      حدد رسوم التوصيل الافتراضية وحد الشحن المجاني لتحفيز السلة
+                    </p>
+                  </div>
 
-            <div className="space-y-4 text-xs">
-              {/* Channel 1: Audio Chime */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-blue-50 text-blue-600 shrink-0 mt-0.5">
-                    <Volume2 className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="font-bold text-stone-900 block text-xs">
-                      رنين التنبيه الصوتي الذكي (Synthesized Audio Chime)
-                    </span>
-                    <span className="text-stone-500 text-[11px] block mt-0.5">
-                      تشغيل جرس موسيقي نقي وفوري في جهازك عند تسجيل أي طلب جديد بدون الحاجة لملفات خارجية
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 self-end sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={onTestSound}
-                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
-                      testSoundPlayed
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-100'
-                    }`}
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>{testSoundPlayed ? 'تم الرنين ✓' : 'تجربة النغمة'}</span>
-                  </button>
-                  <input
-                    type="checkbox"
-                    checked={editableSettings.enableAudioNotifications !== false}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        enableAudioNotifications: e.target.checked,
-                      })
-                    }
-                    className="w-5 h-5 rounded text-blue-600 cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              {/* Channel 2: Push Notifications */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-purple-50 text-purple-600 shrink-0 mt-0.5">
-                    <Bell className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-stone-900 text-xs">
-                        إشعارات سطح المكتب والنظام (Browser / Desktop Notifications)
-                      </span>
-                      {desktopPermission === 'granted' ? (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                          مسموح به ✓
-                        </span>
-                      ) : desktopPermission === 'denied' ? (
-                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
-                          محظور من المتصفح
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                          يحتاج إذن
-                        </span>
-                      )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        رسوم الشحن العادية ({editableSettings.currency})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={editableSettings.standardShippingRate}
+                        onChange={(e) => {
+                          const norm = normalizeArabicDigits(e.target.value);
+                          setEditableSettings({
+                            ...editableSettings,
+                            standardShippingRate: norm === '' ? 0 : Number(norm),
+                          });
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
                     </div>
-                    <span className="text-stone-500 text-[11px] block mt-0.5">
-                      إظهار إشعار فوري على شاشة جهازك المحمول أو الكمبيوتر يتضمن اسم العميل وقيمة الطلب
-                    </span>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        الحد الأدنى للشحن المجاني ({editableSettings.currency})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={editableSettings.freeShippingThreshold}
+                        onChange={(e) => {
+                          const norm = normalizeArabicDigits(e.target.value);
+                          setEditableSettings({
+                            ...editableSettings,
+                            freeShippingThreshold: norm === '' ? 0 : Number(norm),
+                          });
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        مدة التوصيل المتوقعة
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.deliveryEstimationDays || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            deliveryEstimationDays: e.target.value,
+                          })
+                        }
+                        placeholder="1 إلى 3 أيام عمل"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 self-end sm:self-auto">
-                  {desktopPermission !== 'granted' && (
+
+                {/* Store Pickup */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                  <div className="flex items-start sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-black text-stone-900">
+                          الاستلام من الفرع / المتجر (Store Pickup)
+                        </h4>
+                        <StatusBadge
+                          tone={editableSettings.enableStorePickup ? 'connected' : 'disabled'}
+                          label={editableSettings.enableStorePickup ? 'مفعّل' : 'معطّل'}
+                        />
+                      </div>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        السماح للمتسوقين باختيار استلام الطلب من موقعك بدون رسوم توصيل
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      checked={Boolean(editableSettings.enableStorePickup)}
+                      onChange={(checked) =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          enableStorePickup: checked,
+                        })
+                      }
+                      ariaLabel="تفعيل الاستلام من الفرع"
+                    />
+                  </div>
+
+                  {editableSettings.enableStorePickup && (
+                    <div className="pt-3 border-t border-stone-100 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="font-bold text-stone-700">
+                          عنوان الاستلام المباشر للعميل
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStoreLocationPickerTarget('pickup');
+                            setShowStoreLocationPicker(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>تحديد بالخريطة</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={editableSettings.storePickupAddress || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            storePickupAddress: e.target.value,
+                          })
+                        }
+                        placeholder="مثال: الرياض - طريق الملك فهد - المعرض 4"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Delivery Zone Safeguard */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                    <div>
+                      <h4 className="text-sm font-black text-stone-900">
+                        نطاق التغطية الجغرافية (Delivery Zone)
+                      </h4>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        حدد المسافة أو المدن المسموح باستقبال طلبات التوصيل منها
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-stone-100 text-stone-700 self-start sm:self-auto">
+                      {(editableSettings.deliveryZoneType || 'anywhere') === 'anywhere'
+                        ? 'كافة المناطق'
+                        : editableSettings.deliveryZoneType === 'radius'
+                        ? `نطاق ${editableSettings.maxDeliveryRadiusKm || 30} كم`
+                        : `داخل ${editableSettings.city || 'مدينة المتجر'} فقط`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
-                      onClick={onRequestDesktopPermission}
-                      className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-all cursor-pointer"
+                      onClick={() =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          deliveryZoneType: 'anywhere',
+                        })
+                      }
+                      className={`p-3 rounded-2xl border text-xs font-bold text-center transition-all cursor-pointer ${
+                        (editableSettings.deliveryZoneType || 'anywhere') === 'anywhere'
+                          ? 'border-blue-600 bg-blue-50/50 text-blue-900'
+                          : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-white'
+                      }`}
                     >
-                      تفعيل إذن المتصفح
+                      كافة المناطق (بدون تقييد)
                     </button>
-                  )}
-                  <input
-                    type="checkbox"
-                    checked={editableSettings.enableDesktopNotifications !== false}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        enableDesktopNotifications: e.target.checked,
-                      })
-                    }
-                    className="w-5 h-5 rounded text-purple-600 cursor-pointer"
-                  />
-                </div>
-              </div>
 
-              {/* Channel 3: Telegram Bot */}
-              <div className="p-4 rounded-2xl bg-sky-50/50 border border-sky-100 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-1.5 rounded-xl bg-sky-500 text-white shrink-0 mt-0.5">
-                      <Send className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <span className="font-bold text-stone-900 block text-xs">
-                        تنبيهات تليجرام الفورية (Telegram Bot Integration)
-                      </span>
-                      <span className="text-stone-500 text-[11px] block">
-                        تصلك تفاصيل كل فاتورة وعنوان العميل والمنتجات برسالة تليجرام أنيقة لحظياً
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={testTelegramLoading}
-                    onClick={onTestTelegram}
-                    className="self-end sm:self-auto px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
-                  >
-                    {testTelegramLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span>{testTelegramLoading ? 'جارِ الإرسال...' : 'إرسال إشعار تجريبي'}</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      توكن البوت (Telegram Bot Token)
-                    </label>
-                    <input
-                      type="text"
-                      value={editableSettings.telegramBotToken || ''}
-                      onChange={(e) =>
+                    <button
+                      type="button"
+                      onClick={() =>
                         setEditableSettings({
                           ...editableSettings,
-                          telegramBotToken: e.target.value.trim(),
+                          deliveryZoneType: 'radius',
+                          maxDeliveryRadiusKm: editableSettings.maxDeliveryRadiusKm || 30,
                         })
                       }
-                      placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
-                      className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono text-xs"
-                      dir="ltr"
-                    />
-                    <span className="text-[10px] text-stone-400 mt-1 block">
-                      أنشئ بوتاً في دقيقة عبر مراسلة @BotFather على تليجرام
-                    </span>
-                  </div>
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      معرّف المحادثة (Telegram Chat ID)
-                    </label>
-                    <input
-                      type="text"
-                      value={editableSettings.telegramChatId || ''}
-                      onChange={(e) =>
-                        setEditableSettings({
-                          ...editableSettings,
-                          telegramChatId: e.target.value.trim(),
-                        })
-                      }
-                      placeholder="مثال: 987654321 أو -100123456789"
-                      className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono text-xs"
-                      dir="ltr"
-                    />
-                    <span className="text-[10px] text-stone-400 mt-1 block">
-                      احصل على رقمك أو رقم قروب المتجر من بوت @userinfobot
-                    </span>
-                  </div>
-                </div>
-
-                {testTelegramStatus && (
-                  <div
-                    className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
-                      testTelegramStatus.type === 'success'
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-rose-50 text-rose-800 border border-rose-200'
-                    }`}
-                  >
-                    {testTelegramStatus.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                    )}
-                    <span>{testTelegramStatus.message}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Channel 4: Automated Webhook */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-1.5 rounded-xl bg-stone-700 text-white shrink-0 mt-0.5">
-                      <Link2 className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <span className="font-bold text-stone-900 block text-xs">
-                        رابط الويب هوك التلقائي (Webhook / Discord / Make / Zapier)
-                      </span>
-                      <span className="text-stone-500 text-[11px] block">
-                        إرسال حمولة JSON كاملة عن كل طلب جديد لسيرفرك الخاص أو قناة Discord أو شيت إكسل
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={testWebhookLoading}
-                    onClick={onTestWebhook}
-                    className="self-end sm:self-auto px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-900 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
-                  >
-                    {testWebhookLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>{testWebhookLoading ? 'جارِ الاختبار...' : 'اختبار الرابط'}</span>
-                  </button>
-                </div>
-
-                <div>
-                  <input
-                    type="url"
-                    value={editableSettings.notificationWebhookUrl || ''}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        notificationWebhookUrl: e.target.value.trim(),
-                      })
-                    }
-                    placeholder="https://discord.com/api/webhooks/... أو https://hook.eu1.make.com/..."
-                    className="w-full px-3 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs"
-                    dir="ltr"
-                  />
-                  <span className="text-[10px] text-stone-400 mt-1 block">
-                    يدعم تلقائياً بطاقات ديسكورد الغنية (Discord Rich Embeds) ومخططات JSON القياسية
-                  </span>
-                </div>
-
-                {testWebhookStatus && (
-                  <div
-                    className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
-                      testWebhookStatus.type === 'success'
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-rose-50 text-rose-800 border border-rose-200'
-                    }`}
-                  >
-                    {testWebhookStatus.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                    )}
-                    <span>{testWebhookStatus.message}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Local Shared Freelance Driver Settings */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <div className="border-b border-stone-100 pb-2">
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                <Truck className="w-4 h-4 text-blue-600" />
-                <span>إعدادات المندوب المحلي المشترك (Local Freelance Driver)</span>
-              </h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                اربط متجرك بمندوب توصيل محلي مشترك يوصل طلباتك لعملائك ويحصل المبالغ النقدية دون الحاجة لتحميل أي تطبيق
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">اسم المندوب المحلي</label>
-                <input
-                  type="text"
-                  value={editableSettings.driverName || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      driverName: e.target.value,
-                    })
-                  }
-                  placeholder="مثال: كابتن أحمد / أبو محمد"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">رقم واتساب المندوب (لاستلام الشحنات)</label>
-                <input
-                  type="text"
-                  value={editableSettings.driverPhone || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      driverPhone: e.target.value,
-                    })
-                  }
-                  placeholder="9665XXXXXXXX"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  أجرة توصيل المندوب لكل طلب ({editableSettings.currency})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={editableSettings.driverFee ?? 15}
-                  onChange={(e) => {
-                    const norm = normalizeArabicDigits(e.target.value);
-                    setEditableSettings({
-                      ...editableSettings,
-                      driverFee: norm === '' ? 0 : Number(norm),
-                    });
-                  }}
-                  placeholder="15"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                />
-                <span className="text-[10px] text-stone-400 mt-0.5 block">
-                  المبلغ المتفق عليه للمندوب عن كل شحنة ناجحة ليتم احتسابه تلقائياً في دفتر التصفية اليومي
-                </span>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block font-bold text-stone-700">
-                    رابط موقع المحل / المستودع على Google Maps
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoreLocationPickerTarget('warehouse');
-                      setShowStoreLocationPicker(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100/80 hover:bg-emerald-200/90 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>تثبيت الموقع على الخريطة 📍</span>
-                  </button>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={editableSettings.storeLocationUrl || ''}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        storeLocationUrl: e.target.value,
-                      })
-                    }
-                    placeholder="https://maps.app.goo.gl/..."
-                    className="flex-1 px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                    dir="ltr"
-                  />
-                  {editableSettings.storeLocationUrl && (
-                    <a
-                      href={editableSettings.storeLocationUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors shrink-0"
-                      title="فتح الرابط للمعاينة"
+                      className={`p-3 rounded-2xl border text-xs font-bold text-center transition-all cursor-pointer ${
+                        editableSettings.deliveryZoneType === 'radius'
+                          ? 'border-amber-500 bg-amber-50/60 text-amber-950'
+                          : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-white'
+                      }`}
                     >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>معاينة</span>
-                    </a>
-                  )}
-                </div>
-                <span className="text-[10px] text-stone-400 mt-0.5 block">
-                  يرسل للمندوب والعميل بنقرة واحدة لفتح اتجاهات القيادة واستلام الطرود من موقعك
-                </span>
-              </div>
+                      نطاق دائري بالكيلومتر
+                    </button>
 
-              {/* Delivery Zone & Radius Safeguard */}
-              <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200/60 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="p-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold">
-                      🛡️
-                    </span>
-                    <div>
-                      <span className="font-bold text-stone-900 block text-xs">
-                        نطاق التغطية ومناطق استلام طلبات التوصيل (Delivery Zone Safeguard)
-                      </span>
-                      <span className="text-[11px] text-stone-600 block">
-                        تحديد المسافة الجغرافية أو المدن المسموح باستقبال طلبات التوصيل منها لحماية متجرك ومندوبك
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          deliveryZoneType: 'city_only',
+                        })
+                      }
+                      className={`p-3 rounded-2xl border text-xs font-bold text-center transition-all cursor-pointer ${
+                        editableSettings.deliveryZoneType === 'city_only'
+                          ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950'
+                          : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-white'
+                      }`}
+                    >
+                      داخل {editableSettings.city || editableSettings.geoCity || 'المدينة'} فقط
+                    </button>
                   </div>
 
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold self-start sm:self-auto ${
-                    (editableSettings.deliveryZoneType || 'anywhere') === 'anywhere'
-                      ? 'bg-stone-200 text-stone-700'
-                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  }`}>
-                    {(editableSettings.deliveryZoneType || 'anywhere') === 'anywhere'
-                      ? 'توصيل لكافة المناطق 🌍'
-                      : editableSettings.deliveryZoneType === 'radius'
-                      ? `نطاق محدد (${editableSettings.maxDeliveryRadiusKm || 30} كم) 📍`
-                      : `داخل (${editableSettings.city || 'مدينة المتجر'}) فقط 🏙️`}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        deliveryZoneType: 'anywhere',
-                      })
-                    }
-                    className={`p-2.5 rounded-xl border text-xs font-bold text-center transition-all cursor-pointer ${
-                      (editableSettings.deliveryZoneType || 'anywhere') === 'anywhere'
-                        ? 'border-blue-600 bg-white text-blue-900 ring-1 ring-blue-500 shadow-2xs'
-                        : 'border-stone-200 bg-stone-50/70 text-stone-600 hover:bg-white'
-                    }`}
-                  >
-                    <span>كافة المناطق (بدون تقييد)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        deliveryZoneType: 'radius',
-                        maxDeliveryRadiusKm: editableSettings.maxDeliveryRadiusKm || 30,
-                      })
-                    }
-                    className={`p-2.5 rounded-xl border text-xs font-bold text-center transition-all cursor-pointer ${
-                      editableSettings.deliveryZoneType === 'radius'
-                        ? 'border-amber-600 bg-white text-amber-950 ring-1 ring-amber-500 shadow-2xs'
-                        : 'border-stone-200 bg-stone-50/70 text-stone-600 hover:bg-white'
-                    }`}
-                  >
-                    <span>نطاق دائري بالكيلومتر (مثلاً 30 كم) 🎯</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        deliveryZoneType: 'city_only',
-                      })
-                    }
-                    className={`p-2.5 rounded-xl border text-xs font-bold text-center transition-all cursor-pointer ${
-                      editableSettings.deliveryZoneType === 'city_only'
-                        ? 'border-emerald-600 bg-white text-emerald-950 ring-1 ring-emerald-500 shadow-2xs'
-                        : 'border-stone-200 bg-stone-50/70 text-stone-600 hover:bg-white'
-                    }`}
-                  >
-                    <span>نفس مدينة المتجر فقط ({editableSettings.city || 'العلا'}) 🏙️</span>
-                  </button>
-                </div>
-
-                {editableSettings.deliveryZoneType === 'radius' && (
-                  <div className="pt-1.5 space-y-2 animate-in fade-in duration-150 bg-white p-3 rounded-xl border border-amber-200/70">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <label className="font-bold text-stone-800 text-xs">
-                        أقصى مسافة توصيل مسموحة من موقع المحل (بالكيلومتر km):
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min="1"
-                          max="500"
-                          value={editableSettings.maxDeliveryRadiusKm ?? 30}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value, 10);
-                            setEditableSettings({
-                              ...editableSettings,
-                              maxDeliveryRadiusKm: isNaN(val) ? 30 : Math.max(1, val),
-                            });
-                          }}
-                          className="w-20 px-2 py-1 bg-amber-50 border border-amber-300 rounded-lg text-xs font-mono font-bold text-center"
-                          dir="ltr"
-                        />
-                        <span className="text-xs font-bold text-stone-600">كم (km)</span>
+                  {editableSettings.deliveryZoneType === 'radius' && (
+                    <div className="p-4 rounded-2xl bg-amber-50/40 border border-amber-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="font-bold text-stone-800">
+                          أقصى مسافة توصيل من موقع المتجر (كم):
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="1"
+                            max="500"
+                            value={editableSettings.maxDeliveryRadiusKm ?? 30}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              setEditableSettings({
+                                ...editableSettings,
+                                maxDeliveryRadiusKm: isNaN(val) ? 30 : Math.max(1, val),
+                              });
+                            }}
+                            className="w-20 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-mono font-bold text-center"
+                            dir="ltr"
+                          />
+                          <span className="font-bold text-stone-600">كم</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[15, 25, 30, 45, 60, 100].map((km) => (
+                          <button
+                            key={km}
+                            type="button"
+                            onClick={() =>
+                              setEditableSettings({
+                                ...editableSettings,
+                                maxDeliveryRadiusKm: km,
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-lg border font-mono font-bold transition-colors cursor-pointer ${
+                              (editableSettings.maxDeliveryRadiusKm ?? 30) === km
+                                ? 'bg-amber-500 text-white border-amber-600'
+                                : 'bg-white hover:bg-stone-50 text-stone-700 border-stone-200'
+                            }`}
+                          >
+                            {km} كم
+                          </button>
+                        ))}
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
-                      {[15, 25, 30, 45, 60, 100].map((km) => (
-                        <button
-                          key={km}
-                          type="button"
-                          onClick={() =>
-                            setEditableSettings({
-                              ...editableSettings,
-                              maxDeliveryRadiusKm: km,
-                            })
-                          }
-                          className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition-colors cursor-pointer ${
-                            (editableSettings.maxDeliveryRadiusKm ?? 30) === km
-                              ? 'bg-amber-500 text-white border-amber-600'
-                              : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
-                          }`}
-                        >
-                          {km} كم
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[10px] text-stone-500">
-                      يتم حساب المسافة الجغرافية الحقيقية (GPS Distance) بين إحداثيات موقعك وموقع العميل لحظة إدخال العنوان لمنع الطلبات البعيدة.
-                    </p>
-                  </div>
-                )}
+                  )}
 
-                {((editableSettings.deliveryZoneType === 'radius') || (editableSettings.deliveryZoneType === 'city_only')) && (
-                  <div className="pt-1 space-y-1">
-                    <label className="block font-bold text-stone-700 text-[11px]">
-                      رسالة تنبيه مخصصة للمتسوق عند وجوده خارج النطاق (اختياري):
-                    </label>
-                    <input
-                      type="text"
-                      value={editableSettings.customDeliveryOutOfZoneMessage || ''}
-                      onChange={(e) =>
-                        setEditableSettings({
-                          ...editableSettings,
-                          customDeliveryOutOfZoneMessage: e.target.value,
-                        })
-                      }
-                      placeholder="عذراً، موقع التوصيل يبعد عن متجرنا وهو خارج نطاق التوصيل السريع حالياً..."
-                      className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs text-stone-800 placeholder-stone-400"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Verified Captains Network (Merchant View: Local Dispatch Only) */}
-          <MerchantCaptainsDirectory settings={editableSettings} storeSlug={storeSlug} isPlatformOwner={false} />
-
-          {/* Store Pickup & ZATCA Tax Compliance */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <h3 className="text-sm font-bold text-stone-900 border-b border-stone-100 pb-2">
-              الاستلام من الفرع وبيانات الضريبة (ZATCA)
-            </h3>
-
-            <div className="space-y-3 text-xs">
-              {/* Store Pickup Fulfillment Toggle Card */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200/70 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="p-1.5 rounded-lg bg-emerald-100 text-emerald-800">
-                      🏪
-                    </span>
+                  {(editableSettings.deliveryZoneType === 'radius' ||
+                    editableSettings.deliveryZoneType === 'city_only') && (
                     <div>
-                      <span className="font-bold text-stone-900 block text-xs">
-                        خيار الاستلام من الفرع / المتجر (Store Pickup)
-                      </span>
-                      <span className="text-[11px] text-stone-500 block">
-                        السماح للمتسوقين باختيار استلام الطلب من موقعك بدون رسوم توصيل
-                      </span>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        رسالة التنبيه للمتسوق خارج النطاق (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.customDeliveryOutOfZoneMessage || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            customDeliveryOutOfZoneMessage: e.target.value,
+                          })
+                        }
+                        placeholder="عذراً، موقعك خارج نطاق التوصيل المتاح حالياً..."
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
                     </div>
-                  </div>
-
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold self-start sm:self-auto ${
-                    editableSettings.enableStorePickup
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : 'bg-stone-200 text-stone-600'
-                  }`}>
-                    {editableSettings.enableStorePickup ? 'مفعل للمتسوقين 🟢' : 'توصيل للمنزل فقط 🚚'}
-                  </span>
+                  )}
                 </div>
 
-                <label className="flex items-center gap-2.5 cursor-pointer font-bold text-stone-800 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={editableSettings.enableStorePickup ?? false}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        enableStorePickup: e.target.checked,
-                      })
-                    }
-                    className="rounded text-emerald-600 w-4 h-4 cursor-pointer"
-                  />
-                  <span>تفعيل خيار الاستلام من الفرع (يظهر للمتسوق في صفحة الشراء للاختيار بين التوصيل والاستلام)</span>
-                </label>
+                {/* Local Freelance Driver */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h4 className="text-sm font-black text-stone-900">
+                      المندوب المحلي وموقع المستودع
+                    </h4>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      بيانات مندوبك الافتراضي لإسناد الشحنات بضغطة زر وحساب التصفية اليومية
+                    </p>
+                  </div>
 
-                {editableSettings.enableStorePickup && (
-                  <div className="pt-1 space-y-2 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between gap-1">
-                      <label className="block font-bold text-stone-700 text-xs">
-                        عنوان وموقع الاستلام المباشر للعميل
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        اسم المندوب المحلي
                       </label>
+                      <input
+                        type="text"
+                        value={editableSettings.driverName || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            driverName: e.target.value,
+                          })
+                        }
+                        placeholder="مثال: كابتن أحمد"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        رقم واتساب المندوب
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.driverPhone || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            driverPhone: normalizeArabicDigits(e.target.value),
+                          })
+                        }
+                        placeholder="9665XXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        أجرة المندوب لكل طلب ({editableSettings.currency})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={editableSettings.driverFee ?? 15}
+                        onChange={(e) => {
+                          const norm = normalizeArabicDigits(e.target.value);
+                          setEditableSettings({
+                            ...editableSettings,
+                            driverFee: norm === '' ? 0 : Number(norm),
+                          });
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="font-bold text-stone-700">
+                          موقع المحل / المستودع (Google Maps)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStoreLocationPickerTarget('warehouse');
+                            setShowStoreLocationPicker(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                        >
+                          <MapPin className="w-3 h-3" />
+                          <span>تثبيت بالخريطة</span>
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          value={editableSettings.storeLocationUrl || ''}
+                          onChange={(e) =>
+                            setEditableSettings({
+                              ...editableSettings,
+                              storeLocationUrl: e.target.value,
+                            })
+                          }
+                          placeholder="https://maps.app.goo.gl/..."
+                          className="flex-1 px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                          dir="ltr"
+                        />
+                        {editableSettings.storeLocationUrl && (
+                          <a
+                            href={editableSettings.storeLocationUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl font-bold flex items-center gap-1 shrink-0"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>فتح</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Verified Captains Directory */}
+                <MerchantCaptainsDirectory
+                  settings={editableSettings}
+                  storeSlug={storeSlug}
+                  isPlatformOwner={false}
+                />
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* SECTION 4: WHATSAPP & NOTIFICATIONS                            */}
+            {/* ============================================================== */}
+            {activeSection === 'notifications' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* WhatsApp Background Bridge Card */}
+                {onOpenWhatsAppConnect && (
+                  <div className="bg-white p-6 rounded-3xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                        <MessageCircle className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-sm font-black text-stone-900">
+                            ربط واتساب المتجر (الإرسال التلقائي عبر QR)
+                          </h3>
+                          <StatusBadge
+                            tone={isWhatsAppConnected ? 'connected' : 'disabled'}
+                            label={isWhatsAppConnected ? 'متصل' : 'غير متصل'}
+                          />
+                        </div>
+                        <p className="text-xs text-stone-500 mt-0.5">
+                          إرسال تفاصيل الطلبات للمناديب والعملاء في الخلفية مباشرة من رقم متجرك
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenWhatsAppConnect}
+                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{isWhatsAppConnected ? 'إدارة اتصال واتساب' : 'ربط واتساب الآن'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Real-time Notification Channels */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-amber-600" />
+                        <span>تنبيهات الطلبات الفورية</span>
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        استقبل إشعاراً فورياً لحظة وصول أي طلب جديد عبر الصوت، المتصفح، تليجرام أو Webhook
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold self-start sm:self-auto">
+                      <Radio className="w-3 h-3 text-emerald-500 animate-pulse" />
+                      <span>تنبيه مباشر</span>
+                    </span>
+                  </div>
+
+                  {/* Audio Chime */}
+                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-xl bg-blue-50 text-blue-600 shrink-0">
+                        <Volume2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="font-bold text-stone-900 block">
+                          رنين التنبيه الصوتي
+                        </span>
+                        <span className="text-stone-500 text-[11px]">
+                          تشغيل نغمة فورية عند تسجيل طلب جديد في لوحة التحكم
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 self-end sm:self-auto">
                       <button
                         type="button"
-                        onClick={() => {
-                          setStoreLocationPickerTarget('pickup');
-                          setShowStoreLocationPicker(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors cursor-pointer"
+                        onClick={onTestSound}
+                        className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
+                          testSoundPlayed
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-100'
+                        }`}
                       >
-                        <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>تحديد وتثبيت العنوان بالخريطة 📍</span>
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>{testSoundPlayed ? 'تم الرنين ✓' : 'تجربة'}</span>
+                      </button>
+                      <ToggleSwitch
+                        checked={editableSettings.enableAudioNotifications !== false}
+                        accent="blue"
+                        onChange={(checked) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            enableAudioNotifications: checked,
+                          })
+                        }
+                        ariaLabel="تفعيل التنبيه الصوتي"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Desktop Notifications */}
+                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-xl bg-purple-50 text-purple-600 shrink-0">
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-stone-900">
+                            إشعارات المتصفح وسطح المكتب
+                          </span>
+                          <StatusBadge
+                            tone={
+                              desktopPermission === 'granted'
+                                ? 'connected'
+                                : desktopPermission === 'denied'
+                                ? 'disabled'
+                                : 'incomplete'
+                            }
+                            label={
+                              desktopPermission === 'granted'
+                                ? 'مسموح'
+                                : desktopPermission === 'denied'
+                                ? 'محظور'
+                                : 'يحتاج إذن'
+                            }
+                          />
+                        </div>
+                        <span className="text-stone-500 text-[11px] block mt-0.5">
+                          إشعار فوري باسم العميل وقيمة الطلب على شاشة جهازك
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 self-end sm:self-auto">
+                      {desktopPermission !== 'granted' && (
+                        <button
+                          type="button"
+                          onClick={onRequestDesktopPermission}
+                          className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          تفعيل الإذن
+                        </button>
+                      )}
+                      <ToggleSwitch
+                        checked={editableSettings.enableDesktopNotifications !== false}
+                        accent="blue"
+                        onChange={(checked) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            enableDesktopNotifications: checked,
+                          })
+                        }
+                        ariaLabel="تفعيل إشعارات سطح المكتب"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Telegram Bot */}
+                  <div className="p-4 rounded-2xl bg-sky-50/50 border border-sky-100 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <div className="p-2 rounded-xl bg-sky-500 text-white shrink-0">
+                          <Send className="w-3.5 h-3.5" />
+                        </div>
+                        <div>
+                          <span className="font-bold text-stone-900 block">
+                            تنبيهات تليجرام (Telegram Bot)
+                          </span>
+                          <span className="text-stone-500 text-[11px]">
+                            إرسال تفاصيل الفاتورة والعنوان لحظياً إلى محادثتك أو قروب المتجر
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={testTelegramLoading}
+                        onClick={onTestTelegram}
+                        className="self-end sm:self-auto px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        {testTelegramLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>{testTelegramLoading ? 'جاري الإرسال...' : 'إرسال تجريبي'}</span>
                       </button>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-stone-700 mb-1">
+                          توكن البوت (Bot Token)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showTelegramToken ? 'text' : 'password'}
+                            value={editableSettings.telegramBotToken || ''}
+                            onChange={(e) =>
+                              setEditableSettings({
+                                ...editableSettings,
+                                telegramBotToken: e.target.value.trim(),
+                              })
+                            }
+                            placeholder="123456789:ABCdef..."
+                            className="w-full pl-9 pr-3 py-2 bg-white border border-stone-200 rounded-xl font-mono text-xs"
+                            dir="ltr"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowTelegramToken(!showTelegramToken)}
+                            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                          >
+                            {showTelegramToken ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-stone-700 mb-1">
+                          معرّف المحادثة (Chat ID)
+                        </label>
+                        <input
+                          type="text"
+                          value={editableSettings.telegramChatId || ''}
+                          onChange={(e) =>
+                            setEditableSettings({
+                              ...editableSettings,
+                              telegramChatId: e.target.value.trim(),
+                            })
+                          }
+                          placeholder="987654321"
+                          className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono text-xs"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    {testTelegramStatus && (
+                      <div
+                        className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                          testTelegramStatus.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200'
+                        }`}
+                      >
+                        {testTelegramStatus.type === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <span>{testTelegramStatus.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Webhook */}
+                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <div className="p-2 rounded-xl bg-stone-800 text-white shrink-0">
+                          <Link2 className="w-3.5 h-3.5" />
+                        </div>
+                        <div>
+                          <span className="font-bold text-stone-900 block">
+                            رابط الويب هوك (Webhook / Discord / Zapier / Make)
+                          </span>
+                          <span className="text-stone-500 text-[11px]">
+                            إرسال بيانات كل طلب جديد بصيغة JSON تلقائياً إلى أنظمتك الخارجية
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={testWebhookLoading}
+                        onClick={onTestWebhook}
+                        className="self-end sm:self-auto px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-900 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        {testWebhookLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>{testWebhookLoading ? 'جاري الاختبار...' : 'اختبار الرابط'}</span>
+                      </button>
+                    </div>
+
                     <input
-                      type="text"
-                      value={editableSettings.storePickupAddress || ''}
+                      type="url"
+                      value={editableSettings.notificationWebhookUrl || ''}
                       onChange={(e) =>
                         setEditableSettings({
                           ...editableSettings,
-                          storePickupAddress: e.target.value,
+                          notificationWebhookUrl: e.target.value.trim(),
                         })
                       }
-                      placeholder="مثال: الرياض - طريق الملك فهد - مجمع التحلية التجاري، المعرض 4"
-                      className="w-full px-3 py-2.5 bg-white border border-stone-300 rounded-xl text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                      placeholder="https://discord.com/api/webhooks/... أو https://hook.make.com/..."
+                      className="w-full px-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs"
+                      dir="ltr"
                     />
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10px] text-stone-400">
-                      <span>يظهر هذا العنوان للعميل عند اختياره الاستلام من المتجر، كما يتم تضمينه في فاتورة الطلب.</span>
-                      {editableSettings.storeLocationUrl && (
-                        <a
-                          href={editableSettings.storeLocationUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-emerald-700 font-bold underline inline-flex items-center gap-1 shrink-0"
+
+                    {testWebhookStatus && (
+                      <div
+                        className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                          testWebhookStatus.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200'
+                        }`}
+                      >
+                        {testWebhookStatus.type === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <span>{testWebhookStatus.message}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* SECTION 5: POLICIES, LEGAL & ZATCA                             */}
+            {/* ============================================================== */}
+            {activeSection === 'policies' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* ZATCA & Legal Registration */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4 text-xs">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>الامتثال الضريبي (ZATCA) والتوثيق التجاري</span>
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      حدد وضعك الضريبي وأرقام التوثيق لإصدار فواتير متوافقة مع هيئة الزكاة والضريبة
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          zatcaComplianceType: 'non_registered',
+                        })
+                      }
+                      className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                        (editableSettings.zatcaComplianceType ||
+                          (!editableSettings.vatNumber ? 'non_registered' : 'phase_1')) ===
+                        'non_registered'
+                          ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-400'
+                          : 'border-stone-200 bg-stone-50 hover:bg-white'
+                      }`}
+                    >
+                      <p className="font-bold text-stone-900">غير مسجل بالضريبة</p>
+                      <p className="text-[11px] text-stone-500 mt-1 leading-relaxed">
+                        وثيقة عمل حر أو دون حد التسجيل — فواتير مبيعات بدون 15% ضريبة
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          zatcaComplianceType: 'phase_1',
+                        })
+                      }
+                      className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                        editableSettings.zatcaComplianceType === 'phase_1' ||
+                        (!editableSettings.zatcaComplianceType &&
+                          editableSettings.vatNumber)
+                          ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500'
+                          : 'border-stone-200 bg-stone-50 hover:bg-white'
+                      }`}
+                    >
+                      <p className="font-bold text-stone-900">المرحلة 1 (فواتير QR)</p>
+                      <p className="text-[11px] text-stone-500 mt-1 leading-relaxed">
+                        منشأة مسجلة بالضريبة مع فواتير ضريبية مبسطة ورمز QR مشفر
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditableSettings({
+                          ...editableSettings,
+                          zatcaComplianceType: 'phase_2',
+                        })
+                      }
+                      className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                        editableSettings.zatcaComplianceType === 'phase_2'
+                          ? 'border-purple-600 bg-purple-50/70 ring-1 ring-purple-500'
+                          : 'border-stone-200 bg-stone-50 hover:bg-white'
+                      }`}
+                    >
+                      <p className="font-bold text-stone-900">المرحلة 2 (الربط والتكامل)</p>
+                      <p className="text-[11px] text-stone-500 mt-1 leading-relaxed">
+                        الربط مع منصة فاتورة (FATOORA) والختم الرقمي
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                    {editableSettings.zatcaComplianceType !== 'non_registered' && (
+                      <div>
+                        <label className="block font-bold text-stone-700 mb-1.5">
+                          الرقم الضريبي (15 رقماً)
+                        </label>
+                        <input
+                          type="text"
+                          value={editableSettings.vatNumber || ''}
+                          onChange={(e) =>
+                            setEditableSettings({
+                              ...editableSettings,
+                              vatNumber: normalizeArabicDigits(e.target.value),
+                            })
+                          }
+                          placeholder="300000000000003"
+                          className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        السجل التجاري (CR)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.commercialRegister || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            commercialRegister: normalizeArabicDigits(e.target.value),
+                          })
+                        }
+                        placeholder="1010XXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        وثيقة العمل الحر
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.freelanceCertificate || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            freelanceCertificate: e.target.value,
+                          })
+                        }
+                        placeholder="FL-XXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+                  </div>
+
+                  {editableSettings.zatcaComplianceType !== 'non_registered' && (
+                    <div className="flex items-center justify-between p-3.5 rounded-2xl bg-stone-50 border border-stone-200">
+                      <span className="font-bold text-stone-800">
+                        الأسعار المعروضة في المتجر شاملة لضريبة القيمة المضافة 15%
+                      </span>
+                      <ToggleSwitch
+                        checked={editableSettings.pricesIncludeVat ?? true}
+                        accent="blue"
+                        onChange={(checked) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            pricesIncludeVat: checked,
+                          })
+                        }
+                        ariaLabel="الأسعار شاملة الضريبة"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Store Policies Editor */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[#2563EB]" />
+                        <span>سياسات المتجر والضمان</span>
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        أضف أو عدّل سياسات الاستبدال والاسترجاع والشحن والخصوصية التي تظهر في متجرك
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newId = `policy-${Date.now()}`;
+                        setEditablePolicies([
+                          ...editablePolicies,
+                          {
+                            id: newId,
+                            title: 'سياسة جديدة',
+                            icon: 'ShieldCheck',
+                            content: 'اكتب تفاصيل وشروط هذه السياسة هنا...',
+                          },
+                        ]);
+                      }}
+                      className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-[#2563EB] border border-blue-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة سياسة</span>
+                    </button>
+                  </div>
+
+                  {editablePolicies.length === 0 ? (
+                    <div className="p-6 text-center rounded-2xl bg-stone-50 border border-dashed border-stone-200 space-y-1.5">
+                      <p className="text-xs font-bold text-stone-600">
+                        لا توجد سياسات مضافة حالياً
+                      </p>
+                      <p className="text-[11px] text-stone-400">
+                        اضغط على "إضافة سياسة" لإضافة بنود الاستبدال والضمان.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3.5">
+                      {editablePolicies.map((pol, idx) => (
+                        <div
+                          key={pol.id}
+                          className="p-4 bg-stone-50/80 rounded-2xl border border-stone-200 space-y-3"
                         >
-                          <Navigation className="w-3 h-3" />
-                          <span>رابط الخريطة المربوط حالياً</span>
-                        </a>
+                          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+                            <div className="flex-1 flex items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-lg bg-white border border-stone-200 text-stone-600 flex items-center justify-center text-xs font-bold shrink-0">
+                                {idx + 1}
+                              </span>
+                              <input
+                                type="text"
+                                value={pol.title}
+                                placeholder="عنوان السياسة"
+                                onChange={(e) => {
+                                  const updated = [...editablePolicies];
+                                  updated[idx] = { ...pol, title: e.target.value };
+                                  setEditablePolicies(updated);
+                                }}
+                                className="w-full px-3 py-1.5 text-xs font-bold bg-white border border-stone-200 rounded-xl text-stone-900 focus:outline-none focus:border-blue-500"
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={pol.icon || 'ShieldCheck'}
+                                onChange={(e) => {
+                                  const updated = [...editablePolicies];
+                                  updated[idx] = { ...pol, icon: e.target.value };
+                                  setEditablePolicies(updated);
+                                }}
+                                className="px-2.5 py-1.5 text-xs bg-white border border-stone-200 rounded-xl text-stone-700 cursor-pointer"
+                              >
+                                <option value="Truck">شحن وتوصيل</option>
+                                <option value="RefreshCw">استرجاع واستبدال</option>
+                                <option value="ShieldCheck">ضمان وجودة</option>
+                                <option value="Sparkles">ميزات خاصة</option>
+                                <option value="CreditCard">دفع وأمان</option>
+                                <option value="Lock">خصوصية وسرية</option>
+                                <option value="Clock">ساعات العمل</option>
+                                <option value="Package">استلام وتغليف</option>
+                                <option value="MessageCircle">خدمة العملاء</option>
+                                <option value="FileText">شروط وأحكام</option>
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditablePolicies(
+                                    editablePolicies.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title="حذف السياسة"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <textarea
+                            rows={3}
+                            value={pol.content}
+                            placeholder="اكتب تفاصيل هذه السياسة هنا..."
+                            onChange={(e) => {
+                              const updated = [...editablePolicies];
+                              updated[idx] = { ...pol, content: e.target.value };
+                              setEditablePolicies(updated);
+                            }}
+                            className="w-full p-3 text-xs bg-white border border-stone-200 rounded-xl leading-relaxed text-stone-800 focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={onSavePolicies}
+                      className="px-5 py-2.5 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Save className="w-4 h-4 text-[#86EFAC]" />
+                      <span>حفظ السياسات</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* SECTION 6: DOMAIN, SEO, COUPONS, MARKETING & BACKUP            */}
+            {/* ============================================================== */}
+            {activeSection === 'advanced' && (
+              <div className="space-y-5 animate-in fade-in duration-150">
+                {/* Store URL & Custom Domain */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-[#2563EB]" />
+                        <span>رابط المتجر والنطاق المخصص (Custom Domain)</span>
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        خصص رابط متجرك الفريد أو اربط دومينك الخاص مع شهادة SSL تلقائية
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Store Slug */}
+                  <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <label className="font-bold text-stone-800 flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>معرف المتجر (Store Slug)</span>
+                      </label>
+                      <span className="text-[10px] text-stone-500 font-mono">
+                        a-z, 0-9, -
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div
+                        className="flex-1 flex items-center bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-mono text-stone-500 focus-within:border-[#2563EB] overflow-x-auto"
+                        dir="ltr"
+                      >
+                        <span className="text-stone-400 select-none whitespace-nowrap">
+                          {appOrigin}/?store=
+                        </span>
+                        <input
+                          type="text"
+                          value={customSlugInput}
+                          onChange={(e) => {
+                            const val = e.target.value
+                              .toLowerCase()
+                              .replace(/[^a-z0-9-]/g, '');
+                            setCustomSlugInput(val);
+                            setSlugFeedback({ status: 'idle' });
+                          }}
+                          placeholder="my-brand"
+                          className="flex-1 min-w-[90px] bg-transparent border-0 outline-hidden text-stone-900 font-bold p-0 ml-0.5"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onSaveCustomSlug}
+                        disabled={isSavingSlug || customSlugInput === storeSlug}
+                        className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 disabled:opacity-50 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        {isSavingSlug ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isSavingSlug ? 'جاري الحفظ...' : 'تحديث الرابط'}</span>
+                      </button>
+                    </div>
+
+                    {slugFeedback.message && (
+                      <div
+                        className={`text-xs font-semibold px-3 py-2 rounded-xl flex items-center gap-1.5 ${
+                          slugFeedback.status === 'valid'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {slugFeedback.status === 'valid' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        )}
+                        <span>{slugFeedback.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Custom Domain */}
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-stone-800 mb-1.5">
+                        النطاق الخاص (Custom Domain)
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.customDomain || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            customDomain: e.target.value
+                              .toLowerCase()
+                              .trim()
+                              .replace(/^https?:\/\//, '')
+                              .replace(/\/$/, ''),
+                          })
+                        }
+                        placeholder="shop.mybrand.sa"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    {editableSettings.customDomain && (
+                      <div className="p-4 bg-blue-50/50 rounded-2xl border border-blue-100 space-y-3">
+                        <span className="font-bold text-blue-950 block">
+                          سجلات DNS المطلوبة في مزود نطاقك:
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+                          <div className="p-3 bg-white rounded-xl border border-blue-100 space-y-1.5">
+                            <span className="font-sans font-bold text-stone-800 block">
+                              CNAME Record (نطاق فرعي)
+                            </span>
+                            <div className="flex items-center justify-between bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                              <span>
+                                Host:{' '}
+                                <b>
+                                  {editableSettings.customDomain.split('.')[0] || 'shop'}
+                                </b>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(
+                                    'cname_host',
+                                    editableSettings.customDomain?.split('.')[0] || 'shop'
+                                  )
+                                }
+                                className="text-blue-600 cursor-pointer"
+                              >
+                                {copiedKey === 'cname_host' ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                              <span className="truncate">
+                                Target: <b>{appHost}</b>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy('cname_val', appHost)}
+                                className="text-blue-600 cursor-pointer shrink-0"
+                              >
+                                {copiedKey === 'cname_val' ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-3 bg-white rounded-xl border border-blue-100 space-y-1.5">
+                            <span className="font-sans font-bold text-stone-800 block">
+                              A Record (نطاق رئيسي @)
+                            </span>
+                            <div className="flex items-center justify-between bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                              <span>
+                                Host: <b>@</b>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy('a_host', '@')}
+                                className="text-blue-600 cursor-pointer"
+                              >
+                                {copiedKey === 'a_host' ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                              <span>
+                                IP: <b>76.76.21.21</b>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy('a_val', '76.76.21.21')}
+                                className="text-blue-600 cursor-pointer"
+                              >
+                                {copiedKey === 'a_val' ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Promo Codes / Coupons Manager */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h4 className="text-sm font-black text-stone-900 flex items-center gap-2">
+                      <Percent className="w-4 h-4 text-[#2563EB]" />
+                      <span>أكواد الخصم والكوبونات</span>
+                    </h4>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      أنشئ كوبونات خصم (نسبة مئوية أو مبلغ ثابت) لتحفيز عملائك على الشراء
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs items-end bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">الكود</label>
+                      <input
+                        type="text"
+                        value={newPromoCode}
+                        onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())}
+                        placeholder="WELCOME10"
+                        className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono uppercase"
+                        dir="ltr"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">النوع</label>
+                      <select
+                        value={newPromoType}
+                        onChange={(e) =>
+                          setNewPromoType(e.target.value as 'percentage' | 'fixed')
+                        }
+                        className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl"
+                      >
+                        <option value="percentage">نسبة مئوية (%)</option>
+                        <option value="fixed">
+                          مبلغ ثابت ({editableSettings.currency})
+                        </option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">القيمة</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={newPromoValue}
+                        onChange={(e) => {
+                          const norm = normalizeArabicDigits(e.target.value);
+                          setNewPromoValue(norm === '' ? 0 : Number(norm));
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleInternalAddPromo}
+                      className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer h-[38px]"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#86EFAC]" />
+                      <span>إضافة</span>
+                    </button>
+                  </div>
+
+                  {(editableSettings.promoCodes || []).length > 0 && (
+                    <div className="space-y-2">
+                      {(editableSettings.promoCodes || []).map((promo: PromoCode) => (
+                        <div
+                          key={promo.code}
+                          className="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-white text-xs"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-mono font-black text-sm px-2.5 py-1 rounded-lg bg-blue-50 text-[#2563EB]">
+                              {promo.code}
+                            </span>
+                            <span className="font-bold text-stone-800">
+                              خصم{' '}
+                              {promo.type === 'percentage'
+                                ? `${promo.value}%`
+                                : `${promo.value} ${editableSettings.currency}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onTogglePromoCode(promo.code)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                promo.active
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-stone-100 text-stone-500'
+                              }`}
+                            >
+                              {promo.active ? 'مفعّل' : 'معطّل'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeletePromoCode(promo.code)}
+                              className="p-1.5 text-stone-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* SEO & Saudi GEO */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
+                    <div>
+                      <h4 className="text-sm font-black text-stone-900 flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-500" />
+                        <span>تحسين محركات البحث (SEO & GEO)</span>
+                      </h4>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        تخصيص ظهور متجرك في نتائج بحث قوقل وبطاقات المشاركة على واتساب
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onAiOptimizeSeo}
+                      disabled={isAiOptimizingSeo}
+                      className="px-3.5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs cursor-pointer self-start sm:self-auto"
+                    >
+                      {isAiOptimizingSeo ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="w-3.5 h-3.5 text-amber-300" />
+                      )}
+                      <span>
+                        {isAiOptimizingSeo ? 'جاري التحسين...' : 'تحسين ذكي بالذكاء الاصطناعي'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-bold text-stone-700">
+                          عنوان الصفحة (Meta Title)
+                        </label>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            (editableSettings.metaTitle?.length || 0) > 60
+                              ? 'text-rose-500 font-bold'
+                              : 'text-stone-400'
+                          }`}
+                        >
+                          {editableSettings.metaTitle?.length || 0} / 60
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        value={editableSettings.metaTitle || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            metaTitle: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-bold text-stone-700">
+                          وصف المتجر (Meta Description)
+                        </label>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            (editableSettings.metaDescription?.length || 0) > 160
+                              ? 'text-rose-500 font-bold'
+                              : 'text-stone-400'
+                          }`}
+                        >
+                          {editableSettings.metaDescription?.length || 0} / 160
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={editableSettings.metaDescription || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            metaDescription: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">
+                        المدينة المستهدفة (GEO)
+                      </label>
+                      <select
+                        value={editableSettings.geoCity || 'الرياض'}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            geoCity: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800"
+                      >
+                        {Object.keys(SAUDI_CITIES_GEO).map((c) => (
+                          <option key={c} value={c}>
+                            {c} ({SAUDI_CITIES_GEO[c].cityEn})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">
+                        الكلمات المفتاحية (مفصولة بفاصلة)
+                      </label>
+                      <input
+                        type="text"
+                        value={
+                          Array.isArray(editableSettings.metaKeywords)
+                            ? editableSettings.metaKeywords.join(', ')
+                            : ''
+                        }
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            metaKeywords: e.target.value
+                              .split(',')
+                              .map((k) => k.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="متجر عطور, تسوق أونلاين"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live SEO Preview */}
+                  <div className="pt-3 border-t border-stone-100 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-stone-800">معاينة الظهور:</span>
+                      <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewModeTab('google')}
+                          className={`px-3 py-1 rounded-lg cursor-pointer flex items-center gap-1.5 ${
+                            previewModeTab === 'google'
+                              ? 'bg-white text-stone-900 shadow-2xs'
+                              : 'text-stone-500'
+                          }`}
+                        >
+                          <Search className="w-3 h-3 text-[#2563EB]" />
+                          <span>قوقل</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewModeTab('whatsapp')}
+                          className={`px-3 py-1 rounded-lg cursor-pointer flex items-center gap-1.5 ${
+                            previewModeTab === 'whatsapp'
+                              ? 'bg-white text-stone-900 shadow-2xs'
+                              : 'text-stone-500'
+                          }`}
+                        >
+                          <MessageCircle className="w-3 h-3 text-emerald-600" />
+                          <span>واتساب</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {previewModeTab === 'google' ? (
+                      <div
+                        className="p-4 bg-white rounded-2xl border border-stone-200 space-y-1 text-right"
+                        dir="rtl"
+                      >
+                        <span
+                          className="text-stone-400 font-mono text-[10px] block"
+                          dir="ltr"
+                        >
+                          {editableSettings.customDomain
+                            ? `https://${editableSettings.customDomain}`
+                            : `${appOrigin}/?store=${customSlugInput}`}
+                        </span>
+                        <div className="text-sm text-[#1a0dab] font-semibold line-clamp-1">
+                          {editableSettings.metaTitle ||
+                            `${editableSettings.storeName} | ${
+                              editableSettings.geoCity || 'السعودية'
+                            }`}
+                        </div>
+                        <p className="text-xs text-[#4d5156] line-clamp-2">
+                          {editableSettings.metaDescription || editableSettings.tagline}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="p-3.5 bg-[#DCF8C6]/70 rounded-2xl border border-emerald-200/50 max-w-md space-y-1">
+                        <h5 className="font-bold text-stone-900 text-xs">
+                          {editableSettings.metaTitle || editableSettings.storeName}
+                        </h5>
+                        <p className="text-[11px] text-stone-600 line-clamp-2">
+                          {editableSettings.metaDescription || editableSettings.tagline}
+                        </p>
+                        <span
+                          className="text-[10px] text-stone-400 font-mono block"
+                          dir="ltr"
+                        >
+                          {editableSettings.customDomain || appHost}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Marketing Pixels */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4 text-xs">
+                  <div className="border-b border-stone-100 pb-3">
+                    <h4 className="text-sm font-black text-stone-900 flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-emerald-600" />
+                      <span>بكسلات التتبع والحملات الإعلانية (Pixels & GA4)</span>
+                    </h4>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        Google Analytics 4
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.googleAnalyticsId || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            googleAnalyticsId: e.target.value,
+                          })
+                        }
+                        placeholder="G-XXXXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        Meta Pixel ID
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.facebookPixelId || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            facebookPixelId: e.target.value,
+                          })
+                        }
+                        placeholder="123456789012345"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        TikTok Pixel ID
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.tiktokPixelId || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            tiktokPixelId: e.target.value,
+                          })
+                        }
+                        placeholder="CXXXXXXXXXXXXXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1.5">
+                        Snapchat Pixel ID
+                      </label>
+                      <input
+                        type="text"
+                        value={editableSettings.snapchatPixelId || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            snapchatPixelId: e.target.value,
+                          })
+                        }
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Backup & Export */}
+                {(onDownloadBackupJson || onOpenRestoreBackupModal || onExportCSV) && (
+                  <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
+                    <div className="border-b border-stone-100 pb-3">
+                      <h4 className="text-sm font-black text-stone-900 flex items-center gap-2">
+                        <HardDrive className="w-4 h-4 text-[#2563EB]" />
+                        <span>النسخ الاحتياطي وتصدير البيانات</span>
+                      </h4>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        صدّر نسخة احتياطية كاملة من بيانات متجرك أو استعدها في أي وقت
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {onDownloadBackupJson && (
+                        <button
+                          type="button"
+                          onClick={onDownloadBackupJson}
+                          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer"
+                        >
+                          <FileJson className="w-4 h-4 text-emerald-400" />
+                          <span>تحميل نسخة احتياطية (JSON)</span>
+                        </button>
+                      )}
+
+                      {onOpenRestoreBackupModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenRestoreBackupModal}
+                          className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer border border-blue-200"
+                        >
+                          <Upload className="w-4 h-4" />
+                          <span>استعادة نسخة احتياطية</span>
+                        </button>
+                      )}
+
+                      {onExportCSV && (
+                        <button
+                          type="button"
+                          onClick={onExportCSV}
+                          className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer border border-emerald-200"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>تصدير المنتجات CSV</span>
+                        </button>
                       )}
                     </div>
                   </div>
                 )}
               </div>
+            )}
 
-              {/* ZATCA & Tax Compliance Tier Selection */}
-              <div className="pt-2">
-                <label className="block font-bold text-stone-700 mb-1.5 text-xs">
-                  الحالة الضريبية والامتثال لهيئة الزكاة والضريبة والجمارك (ZATCA):
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        zatcaComplianceType: 'non_registered',
-                      })
-                    }
-                    className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
-                      (editableSettings.zatcaComplianceType || (!editableSettings.vatNumber ? 'non_registered' : 'phase_1')) === 'non_registered'
-                        ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500'
-                        : 'border-stone-200 bg-stone-50 hover:bg-stone-100'
-                    }`}
-                  >
-                    <p className="font-bold text-xs text-stone-900">غير مسجل بالضريبة</p>
-                    <p className="text-[10px] text-stone-500 mt-1">
-                      وثيقة عمل حر أو دون حد التسجيل. إصدار إيصالات وفواتير مبيعات دون احتساب 15% ضريبة.
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        zatcaComplianceType: 'phase_1',
-                      })
-                    }
-                    className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
-                      editableSettings.zatcaComplianceType === 'phase_1' || (!editableSettings.zatcaComplianceType && editableSettings.vatNumber)
-                        ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600'
-                        : 'border-stone-200 bg-stone-50 hover:bg-stone-100'
-                    }`}
-                  >
-                    <p className="font-bold text-xs text-stone-900">المرحلة 1 (إصدار الفواتير)</p>
-                    <p className="text-[10px] text-stone-500 mt-1">
-                      منشأة مسجلة بالضريبة. إصدار فواتير ضريبية مبسطة مع رمز QR مشفر (Tags 1-5).
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        zatcaComplianceType: 'phase_2',
-                      })
-                    }
-                    className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
-                      editableSettings.zatcaComplianceType === 'phase_2'
-                        ? 'border-purple-600 bg-purple-50/70 ring-1 ring-purple-600'
-                        : 'border-stone-200 bg-stone-50 hover:bg-stone-100'
-                    }`}
-                  >
-                    <p className="font-bold text-xs text-stone-900">المرحلة 2 (الربط والتكامل)</p>
-                    <p className="text-[10px] text-stone-500 mt-1">
-                      الربط مع منصة فاتورة (FATOORA)، تشفير الختم الرقمي والبصمة (Hash & UUID).
-                    </p>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                {editableSettings.zatcaComplianceType !== 'non_registered' && (
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      الرقم الضريبي للمنشأة (15 رقماً)
-                    </label>
-                    <input
-                      type="text"
-                      value={editableSettings.vatNumber || ''}
-                      onChange={(e) =>
-                        setEditableSettings({
-                          ...editableSettings,
-                          vatNumber: e.target.value,
-                        })
-                      }
-                      placeholder="300000000000003"
-                      className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                      dir="ltr"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block font-bold text-stone-700 mb-1">
-                    رقم السجل التجاري (Commercial Register)
-                  </label>
-                  <input
-                    type="text"
-                    value={editableSettings.commercialRegister || ''}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        commercialRegister: e.target.value,
-                      })
-                    }
-                    placeholder="1010XXXXXX"
-                    className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                    dir="ltr"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-stone-700 mb-1">
-                    رقم وثيقة العمل الحر (للمستقلين)
-                  </label>
-                  <input
-                    type="text"
-                    value={editableSettings.freelanceCertificate || ''}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        freelanceCertificate: e.target.value,
-                      })
-                    }
-                    placeholder="FL-XXXXXXXX"
-                    className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                    dir="ltr"
-                  />
-                </div>
-              </div>
-
-              {editableSettings.zatcaComplianceType !== 'non_registered' && (
-                <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 pt-1">
-                  <input
-                    type="checkbox"
-                    checked={editableSettings.pricesIncludeVat ?? true}
-                    onChange={(e) =>
-                      setEditableSettings({
-                        ...editableSettings,
-                        pricesIncludeVat: e.target.checked,
-                      })
-                    }
-                    className="rounded text-blue-600 w-4 h-4"
-                  />
-                  <span>الأسعار المعروضة في المتجر شاملة لضريبة القيمة المضافة 15%</span>
-                </label>
-              )}
-            </div>
-          </div>
-
-          {/* Marketing Pixels & Ad Campaigns */}
-          <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-            <div className="border-b border-stone-100 pb-2">
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-                <span>بكسلات التتبع والحملات الإعلانية (Marketing Pixels & GA4)</span>
-              </h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                اربط متجرك مع منصات الإعلانات لتتبع التحويلات (PageView, AddToCart, Purchase) تلقائياً
+            {/* Consistent Bottom Save Bar for Every Settings Section */}
+            <div className="bg-white p-4 rounded-2xl border border-stone-200 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-stone-500">
+                تأكد من حفظ التعديلات ليتم تحديث متجرك فوراً للعملاء.
               </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  Google Analytics 4 (معرّف القياس)
-                </label>
-                <input
-                  type="text"
-                  value={editableSettings.googleAnalyticsId || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      googleAnalyticsId: e.target.value,
-                    })
-                  }
-                  placeholder="G-XXXXXXXXXX"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  Meta Pixel ID (فيسبوك / انستقرام)
-                </label>
-                <input
-                  type="text"
-                  value={editableSettings.facebookPixelId || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      facebookPixelId: e.target.value,
-                    })
-                  }
-                  placeholder="123456789012345"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  TikTok Pixel ID (تيك توك)
-                </label>
-                <input
-                  type="text"
-                  value={editableSettings.tiktokPixelId || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      tiktokPixelId: e.target.value,
-                    })
-                  }
-                  placeholder="CXXXXXXXXXXXXXXXXXXX"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 mb-1">
-                  Snapchat Pixel ID (سناب شات)
-                </label>
-                <input
-                  type="text"
-                  value={editableSettings.snapchatPixelId || ''}
-                  onChange={(e) =>
-                    setEditableSettings({
-                      ...editableSettings,
-                      snapchatPixelId: e.target.value,
-                    })
-                  }
-                  placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-mono"
-                  dir="ltr"
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 flex justify-end">
               <button
                 type="submit"
-                className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
               >
                 <Save className="w-4 h-4" />
                 <span>حفظ إعدادات المتجر</span>
               </button>
             </div>
-          </div>
-        </form>
-
-        {/* Promo Codes / Coupons Manager */}
-        <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4">
-          <div className="flex items-center justify-between border-b border-stone-100 pb-2">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                <Percent className="w-4 h-4 text-[#2563EB]" />
-                <span>أكواد الخصم والكوبونات الترويجية</span>
-              </h3>
-              <p className="text-xs text-stone-500">
-                أنشئ كوبونات خصم (نسبة مئوية أو مبلغ ثابت) لتحفيز عملائك على إتمام الشراء
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs items-end bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
-            <div>
-              <label className="block font-bold text-stone-700 mb-1">كود الخصم</label>
-              <input
-                type="text"
-                value={newPromoCode}
-                onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())}
-                placeholder="WELCOME10"
-                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono uppercase"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-stone-700 mb-1">نوع الخصم</label>
-              <select
-                value={newPromoType}
-                onChange={(e) => setNewPromoType(e.target.value as 'percentage' | 'fixed')}
-                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl"
-              >
-                <option value="percentage">نسبة مئوية (%)</option>
-                <option value="fixed">مبلغ ثابت ({editableSettings.currency})</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-bold text-stone-700 mb-1">قيمة الخصم</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                dir="ltr"
-                value={newPromoValue}
-                onChange={(e) => {
-                  const norm = normalizeArabicDigits(e.target.value);
-                  setNewPromoValue(norm === '' ? 0 : Number(norm));
-                }}
-                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl font-mono"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleInternalAddPromo}
-              className="px-4 py-2 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer h-[38px]"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#86EFAC]" />
-              <span>إضافة الكود</span>
-            </button>
-          </div>
-
-          {(editableSettings.promoCodes || []).length > 0 && (
-            <div className="space-y-2">
-              {(editableSettings.promoCodes || []).map((promo: PromoCode) => (
-                <div
-                  key={promo.code}
-                  className="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-white text-xs"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono font-black text-sm px-2.5 py-1 rounded-lg bg-blue-50 text-[#2563EB]">
-                      {promo.code}
-                    </span>
-                    <span className="font-bold text-stone-800">
-                      خصم{' '}
-                      {promo.type === 'percentage'
-                        ? `${promo.value}%`
-                        : `${promo.value} ${editableSettings.currency}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onTogglePromoCode(promo.code)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                        promo.active
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-stone-100 text-stone-500'
-                      }`}
-                    >
-                      {promo.active ? 'مفعّل' : 'معطّل'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeletePromoCode(promo.code)}
-                      className="p-1.5 text-stone-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Store Policies & Warranties Customizer */}
-      <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5 h-fit shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-          <div>
-            <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-              <span className="p-1 rounded-lg bg-blue-50 text-blue-600">
-                <ShieldCheck className="w-4 h-4" />
-              </span>
-              <span>سياسات المتجر والضمان المخصصة (100% ديناميكية)</span>
-            </h3>
-            <p className="text-xs text-stone-500 mt-0.5">
-              يمكنك تخصيص وحذف وإضافة أي عدد من السياسات المستقلة الخاصة بمتجرك (استبدال، شحن، جودة، خصوصية).
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              const newId = `policy-${Date.now()}`;
-              setEditablePolicies([
-                ...editablePolicies,
-                {
-                  id: newId,
-                  title: 'سياسة جديدة',
-                  icon: 'ShieldCheck',
-                  content: 'اكتب تفاصيل وشروط هذه السياسة هنا...',
-                },
-              ]);
-            }}
-            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#2563EB] border border-blue-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>إضافة بند سياسة جديد</span>
-          </button>
-        </div>
-
-        {editablePolicies.length === 0 ? (
-          <div className="p-6 text-center rounded-2xl bg-stone-50 border border-dashed border-stone-200 space-y-2">
-            <p className="text-xs font-bold text-stone-600">لا توجد سياسات مضافة لمتجرك حالياً</p>
-            <p className="text-[11px] text-stone-400">انقر فوق "إضافة بند سياسة جديد" لكتابة شروط وضمانات متجرك الخاصة.</p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {editablePolicies.map((pol, idx) => (
-              <div 
-                key={pol.id} 
-                className="p-4 bg-stone-50/80 rounded-2xl border border-stone-200 space-y-3 relative group transition-all hover:bg-stone-50"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex-1 flex items-center gap-2">
-                    <span className="w-6 h-6 rounded-lg bg-white border border-stone-200 text-stone-600 flex items-center justify-center text-xs font-bold shrink-0">
-                      {idx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={pol.title}
-                      placeholder="عنوان السياسة (مثال: سياسة الاستبدال والاسترجاع)"
-                      onChange={(e) => {
-                        const updated = [...editablePolicies];
-                        updated[idx] = { ...pol, title: e.target.value };
-                        setEditablePolicies(updated);
-                      }}
-                      className="w-full px-3 py-1.5 text-xs font-bold bg-white border border-stone-200 rounded-xl text-stone-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {/* Icon selector */}
-                    <select
-                      value={pol.icon || 'ShieldCheck'}
-                      onChange={(e) => {
-                        const updated = [...editablePolicies];
-                        updated[idx] = { ...pol, icon: e.target.value };
-                        setEditablePolicies(updated);
-                      }}
-                      className="px-2 py-1 text-xs bg-white border border-stone-200 rounded-lg text-stone-700 cursor-pointer font-sans"
-                      title="اختر أيقونة السياسة"
-                    >
-                      <option value="Truck">🚚 شحن وتوصيل</option>
-                      <option value="RefreshCw">🔄 استرجاع واستبدال</option>
-                      <option value="ShieldCheck">🛡️ ضمان وجودة</option>
-                      <option value="Sparkles">✨ ميزات خاصة</option>
-                      <option value="CreditCard">💳 دفع وأمان</option>
-                      <option value="Lock">🔒 خصوصية وسرية</option>
-                      <option value="Clock">⏱️ مواعيد وساعات العمل</option>
-                      <option value="Package">📦 استلام وتغليف</option>
-                      <option value="MessageCircle">💬 خدمة عملاء وتواصل</option>
-                      <option value="FileText">📄 شروط وأحكام عامة</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated = editablePolicies.filter((_, i) => i !== idx);
-                        setEditablePolicies(updated);
-                      }}
-                      className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                      title="حذف هذا البند"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <textarea
-                    rows={4}
-                    value={pol.content}
-                    placeholder="اكتب نصوص وشروط هذه السياسة هنا بالتفصيل (يدعم الأسطر المتعددة)..."
-                    onChange={(e) => {
-                      const updated = [...editablePolicies];
-                      updated[idx] = { ...pol, content: e.target.value };
-                      setEditablePolicies(updated);
-                    }}
-                    className="w-full p-3 text-xs bg-white border border-stone-200 rounded-xl leading-relaxed text-stone-800 placeholder-stone-400 focus:outline-none focus:ring-1 focus:ring-blue-500 font-sans"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div className="pt-2">
-          <button
-            type="button"
-            onClick={onSavePolicies}
-            className="w-full py-3 bg-[#0F172A] hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
-          >
-            <Save className="w-4 h-4 text-[#86EFAC]" />
-            <span>حفظ جميع سياسات المتجر والضمان</span>
-          </button>
+          </form>
         </div>
       </div>
 

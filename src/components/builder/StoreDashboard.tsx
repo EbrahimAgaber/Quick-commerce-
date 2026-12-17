@@ -1,22 +1,42 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import { StoreSettings, Product, Order, StorePolicy, OrderStatus, MerchantUser, PromoCode } from '../../types/store';
 import { uploadImageToServer } from '../../utils/imageUploader';
 import { normalizeArabicDigits, toWhatsAppNumber } from '../../utils/digits';
 import { requestAIGeneration } from '../../services/aiService';
 import { StoreManager, CloudSyncStatus, generateUniqueProductId } from '../../services/storeManager';
-import { StoreBackupRestoreModal } from './StoreBackupRestoreModal';
 import { AuthService } from '../../services/authService';
 import { auth } from '../../services/firebase';
-import { InvoiceModal, PrintDocumentFormat } from '../storefront/InvoiceModal';
-import { DriverSettlementModal } from '../driver/DriverSettlementModal';
-import { MerchantCaptainsDirectory } from '../admin/MerchantCaptainsDirectory';
-import { OrderDetailModal } from './dashboard/OrderDetailModal';
-import { ProductEditorModal } from './dashboard/ProductEditorModal';
-import { OrdersTab } from './dashboard/OrdersTab';
-import { ProductsTab } from './dashboard/ProductsTab';
-import { SettingsTab } from './dashboard/SettingsTab';
-import { WhatsAppConnectModal } from './dashboard/WhatsAppConnectModal';
+import type { PrintDocumentFormat } from '../storefront/InvoiceModal';
+import type { SettingsSectionId } from './dashboard/SettingsTab';
 import { WhatsAppClientBridge } from '../../services/whatsAppClientBridge';
+
+const StoreBackupRestoreModal = lazy(() =>
+  import('./StoreBackupRestoreModal').then((m) => ({ default: m.StoreBackupRestoreModal }))
+);
+const InvoiceModal = lazy(() =>
+  import('../storefront/InvoiceModal').then((m) => ({ default: m.InvoiceModal }))
+);
+const DriverSettlementModal = lazy(() =>
+  import('../driver/DriverSettlementModal').then((m) => ({ default: m.DriverSettlementModal }))
+);
+const OrderDetailModal = lazy(() =>
+  import('./dashboard/OrderDetailModal').then((m) => ({ default: m.OrderDetailModal }))
+);
+const ProductEditorModal = lazy(() =>
+  import('./dashboard/ProductEditorModal').then((m) => ({ default: m.ProductEditorModal }))
+);
+const OrdersTab = lazy(() =>
+  import('./dashboard/OrdersTab').then((m) => ({ default: m.OrdersTab }))
+);
+const ProductsTab = lazy(() =>
+  import('./dashboard/ProductsTab').then((m) => ({ default: m.ProductsTab }))
+);
+const SettingsTab = lazy(() =>
+  import('./dashboard/SettingsTab').then((m) => ({ default: m.SettingsTab }))
+);
+const WhatsAppConnectModal = lazy(() =>
+  import('./dashboard/WhatsAppConnectModal').then((m) => ({ default: m.WhatsAppConnectModal }))
+);
 import { 
   playOrderNotificationSound,
   NotificationHub,
@@ -116,6 +136,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   onOpenPlatformOwnerPortal,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'settings'>('overview');
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('store');
   const [copiedLink, setCopiedLink] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('synced');
@@ -868,11 +889,27 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     onUpdateSettings(nextSettings);
   };
 
+  const hasUnsavedSettingsChanges = useMemo(() => {
+    try {
+      return JSON.stringify(editableSettings) !== JSON.stringify(settings);
+    } catch {
+      return false;
+    }
+  }, [editableSettings, settings]);
+
   const handleSaveSettingsForm = (e: React.FormEvent) => {
     e.preventDefault();
-    const normalizedSettings = {
+    const cleanedIban = normalizeArabicDigits(editableSettings.bankDetails?.iban || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const normalizedSettings: StoreSettings = {
       ...editableSettings,
       whatsappNumber: toWhatsAppNumber(editableSettings.whatsappNumber),
+      bankDetails: {
+        bankName: (editableSettings.bankDetails?.bankName || '').trim(),
+        accountHolder: (editableSettings.bankDetails?.accountHolder || '').trim(),
+        iban: cleanedIban,
+      },
     };
     setEditableSettings(normalizedSettings);
     onUpdateSettings(normalizedSettings);
@@ -906,13 +943,13 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
 
       {/* Top Banner: Storefront Link & Quick Actions */}
       <div 
-        className="bg-white rounded-3xl p-5 sm:p-8 border shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
+        className="bg-white rounded-3xl p-5 sm:p-6 border shadow-xs flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5"
         style={{ borderColor: brand.neutralColor }}
       >
-        <div className="space-y-2 w-full md:w-auto">
-          <div className="flex items-center gap-3">
+        <div className="space-y-3 w-full lg:w-auto min-w-0">
+          <div className="flex items-center gap-3.5">
             <div 
-              className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-white text-lg shadow-sm overflow-hidden shrink-0 border border-stone-200"
+              className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-white text-lg shadow-2xs overflow-hidden shrink-0 border border-stone-200"
               style={{ backgroundColor: settings.logoUrl ? '#FFFFFF' : brand.primaryColor }}
             >
               {settings.logoUrl ? (
@@ -921,19 +958,16 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 <span>{settings.logoLetter || 'S'}</span>
               )}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-2xl font-black" style={{ color: brand.primaryColor }}>
+                <h2 className="text-lg sm:text-xl font-black truncate" style={{ color: brand.primaryColor }}>
                   {settings.storeName}
                 </h2>
-                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  حالة التخزين: محفوظ محلياً على السيرفر 🟢 (آمن وغير مقيد بحجم المتصفح)
-                </span>
                 {/* Live Cloud Sync Badge */}
                 <button
                   type="button"
                   onClick={handleForceSync}
-                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 border transition-colors cursor-pointer ${
                     cloudSyncStatus === 'syncing'
                       ? 'bg-amber-50 text-amber-700 border-amber-200 cursor-wait'
                       : cloudSyncStatus === 'error' || cloudSyncStatus === 'local_only'
@@ -945,36 +979,35 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   {cloudSyncStatus === 'syncing' ? (
                     <>
                       <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>جاري الحفظ سحابياً...</span>
+                      <span>جاري المزامنة...</span>
                     </>
                   ) : cloudSyncStatus === 'error' || cloudSyncStatus === 'local_only' ? (
                     <>
                       <CloudOff className="w-3 h-3" />
-                      <span>محفوظ محلياً (اضغط للنشر)</span>
+                      <span>محلي (اضغط للنشر)</span>
                     </>
                   ) : (
                     <>
                       <Cloud className="w-3 h-3 text-emerald-600" />
-                      <span>منشور سحابياً ✓</span>
+                      <span>منشور سحابياً</span>
                     </>
                   )}
                 </button>
                 {currentUser && (
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 hidden sm:inline-flex items-center gap-1">
-                    <span>المالك: {currentUser.name}</span>
+                  <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-600 hidden sm:inline-flex items-center">
+                    {currentUser.name}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-stone-500 line-clamp-1">
+              <p className="text-xs text-stone-500 line-clamp-1 mt-0.5">
                 {settings.tagline}
               </p>
             </div>
           </div>
 
-          {/* Store URL Bar */}
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <span className="text-xs text-stone-500 font-bold">رابط متجرك للعملاء:</span>
-            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-mono max-w-full overflow-x-auto" dir="ltr">
+          {/* Compact Store URL Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-mono max-w-full sm:max-w-md overflow-x-auto" dir="ltr">
               <Link2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span className="text-stone-700 font-semibold truncate">{storeUrl}</span>
             </div>
@@ -985,76 +1018,79 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
               title="نسخ رابط المتجر"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? 'تم النسخ!' : 'نسخ الرابط'}</span>
+              <span>{copiedLink ? 'تم النسخ' : 'نسخ'}</span>
             </button>
 
             <button
-              onClick={() => setActiveTab('settings')}
+              onClick={() => {
+                setSettingsSection('advanced');
+                setActiveTab('settings');
+              }}
               className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-blue-200"
               title="تخصيص الرابط أو ربط دومين خاص"
             >
               <Globe className="w-3.5 h-3.5" />
-              <span>تخصيص الرابط / دومين خاص</span>
+              <span>الدومين والرابط</span>
             </button>
           </div>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end shrink-0">
           <button
             onClick={handleOpenAddProduct}
-            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 bg-[#0F172A] hover:bg-stone-800 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
+            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 bg-[#0F172A] hover:bg-stone-800 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs transition-transform active:scale-95 cursor-pointer"
           >
             <Plus className="w-4 h-4 text-[#86EFAC]" />
-            <span>إضافة منتج جديد</span>
+            <span>إضافة منتج</span>
           </button>
 
           <button
             onClick={onViewStorefront}
-            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-xs transition-transform active:scale-95 cursor-pointer"
+            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs transition-transform active:scale-95 cursor-pointer"
             style={{ backgroundColor: brand.accentColor }}
           >
             <ShoppingBag className="w-4 h-4" />
-            <span>معاينة متجر الزبون</span>
+            <span>معاينة المتجر</span>
           </button>
 
           <button
             onClick={onOpenBrandStudio}
-            className="px-3.5 py-2.5 bg-white hover:bg-stone-50 text-stone-800 font-bold rounded-xl text-xs sm:text-sm border transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2.5 bg-white hover:bg-stone-50 text-stone-700 font-bold rounded-xl text-xs border transition-colors flex items-center gap-1.5 cursor-pointer"
             style={{ borderColor: brand.neutralColor }}
           >
             <Palette className="w-4 h-4" style={{ color: brand.accentColor }} />
-            <span>تخصيص الهوية</span>
+            <span>الهوية</span>
           </button>
 
           {onOpenCaptainPortal && (
             <button
               onClick={onOpenCaptainPortal}
-              className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs sm:text-sm border border-emerald-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl text-xs border border-emerald-200 transition-colors flex items-center gap-1.5 cursor-pointer"
               title="بوابة تسجيل ودخول كباتن التوصيل"
             >
               <Truck className="w-4 h-4 text-emerald-600" />
-              <span>بوابة الكباتن</span>
+              <span>الكباتن</span>
             </button>
           )}
 
           {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
             <button
               onClick={onOpenPlatformOwnerPortal}
-              className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold rounded-xl text-xs sm:text-sm border border-amber-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="لوحة تحكم مالك المنصة (توليد أكواد التفعيل واعتماد المناديب والعمولات)"
+              className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold rounded-xl text-xs border border-amber-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="لوحة تحكم مالك المنصة"
             >
               <ShieldCheck className="w-4 h-4 text-amber-600" />
-              <span>بوابة المالك & الأكواد</span>
+              <span>المالك</span>
             </button>
           )}
 
           <button
             onClick={onOpenNewStoreWizard}
-            className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-xl text-xs flex items-center gap-1 transition-colors cursor-pointer"
             title="إنشاء متجر جديد"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">متجر جديد</span>
           </button>
         </div>
@@ -1159,7 +1195,8 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       </div>
 
       {/* TAB 1: ORDERS CRM */}
-      {activeTab === 'overview' && (
+      <Suspense fallback={<div className="py-16 text-center text-sm text-stone-400">جاري التحميل...</div>}>
+        {activeTab === 'overview' && (
         <OrdersTab
           orders={orders}
           settings={editableSettings}
@@ -1244,10 +1281,14 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           onExportCSV={handleExportProductsCSV}
           onOpenWhatsAppConnect={() => setIsWhatsAppConnectOpen(true)}
           isWhatsAppConnected={isWhatsAppConnected}
+          initialSection={settingsSection}
+          hasUnsavedChanges={hasUnsavedSettingsChanges}
         />
       )}
+      </Suspense>
 
       {/* MODAL: ONE-CLICK STORE BACKUP RESTORE */}
+      <Suspense fallback={null}>
       <StoreBackupRestoreModal
         isOpen={isBackupRestoreModalOpen}
         onClose={() => setIsBackupRestoreModalOpen(false)}
@@ -1352,6 +1393,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         brandTheme={brand}
         onConnectionChange={(connected) => setIsWhatsAppConnected(connected)}
       />
+      </Suspense>
 
     </div>
   );
