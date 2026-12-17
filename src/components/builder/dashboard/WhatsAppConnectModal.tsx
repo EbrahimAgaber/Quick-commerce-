@@ -198,19 +198,28 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
                   <p className="leading-relaxed text-[11px] text-amber-800">
                     {statusData.error}
                   </p>
-                  {statusData.isHostedStatic && (
-                    <div className="pt-2 border-t border-amber-200/60 flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-stone-500 font-mono">http://localhost:3000</span>
-                      <a
-                        href="http://localhost:3000/?view=dashboard"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-2.5 py-1 bg-amber-600 text-white font-bold rounded-lg text-[10px] hover:bg-amber-700 transition-colors shrink-0"
-                      >
-                        فتح السيرفر المحلي للربط ↗
-                      </a>
-                    </div>
-                  )}
+                  {statusData.isHostedStatic && (() => {
+                    const bridgeUrl = (import.meta as any).env?.VITE_WHATSAPP_BRIDGE_URL as string | undefined;
+                    return (
+                      <div className="pt-2 border-t border-amber-200/60 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-amber-800">
+                          {bridgeUrl
+                            ? 'يتطلب ربط QR تشغيل خادم جسر الواتساب:'
+                            : 'يتطلب ربط واتساب عبر QR تشغيل خادم Node الخاص بجسر الواتساب.'}
+                        </span>
+                        {bridgeUrl && (
+                          <a
+                            href={`${bridgeUrl.replace(/\/$/, '')}/?view=dashboard`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2.5 py-1 bg-amber-600 text-white font-bold rounded-lg text-[10px] hover:bg-amber-700 transition-colors shrink-0"
+                          >
+                            فتح خادم الربط ↗
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
