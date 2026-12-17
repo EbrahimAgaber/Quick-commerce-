@@ -72,7 +72,12 @@ export async function reconcileMoyasarPayment(options: {
   let secretKey = process.env.MOYASAR_SECRET_KEY || '';
   if (privatePaymentSnap.exists) {
     const pData = privatePaymentSnap.data() || {};
-    if (pData.secretKey) secretKey = pData.secretKey;
+    if (pData.moyasarSecretKey) secretKey = pData.moyasarSecretKey;
+    else if (pData.secretKey) secretKey = pData.secretKey;
+  }
+  if (!secretKey) {
+    const legacySettings = (storeSnap.data() || {}).settings || {};
+    if (legacySettings.moyasarSecretKey) secretKey = legacySettings.moyasarSecretKey;
   }
 
   // Fetch payment from Moyasar API
@@ -357,6 +362,13 @@ export async function reconcileMoyasarPayment(options: {
         error: `Unhandled payment status: ${pStatus}`,
       };
     });
+
+    // Release reserved stock idempotently when payment fails or is voided
+    if (txResult?.success && txResult.status === 'Payment Failed') {
+      releaseOrderStock(realStoreId, orderId, 'moyasar_payment_failed').catch((stockErr) =>
+        console.warn('Moyasar stock release warning:', stockErr)
+      );
+    }
 
     return txResult;
   } catch (err: any) {

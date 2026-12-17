@@ -1,6 +1,7 @@
 import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from './_security';
 import { getAdminFirestore } from './_firebaseAdmin';
 import { PaylinkGateway } from './_paylinkService';
+import { releaseOrderStock } from './_stockManager';
 
 /**
  * Reconciles a Paylink transaction by querying Paylink GET /api/getInvoice/{transactionNo}
@@ -44,23 +45,36 @@ export async function reconcilePaylinkPayment(options: {
   const privatePaymentSnap = await privatePaymentRef.get();
   const privateData = privatePaymentSnap.exists ? privatePaymentSnap.data() || {} : {};
 
-  const apiId =
-    privateData.paylinkApiId ||
-    storeSettings.paylinkApiId ||
-    process.env.PAYLINK_API_ID ||
-    PaylinkGateway.DEFAULT_SANDBOX_API_ID;
+  const configuredApiId =
+    privateData.paylinkApiId?.trim() ||
+    storeSettings.paylinkApiId?.trim() ||
+    process.env.PAYLINK_API_ID?.trim() ||
+    '';
 
-  const secretKey =
-    privateData.paylinkSecretKey ||
-    storeSettings.paylinkSecretKey ||
-    process.env.PAYLINK_SECRET_KEY ||
-    PaylinkGateway.DEFAULT_SANDBOX_SECRET;
+  const configuredSecretKey =
+    privateData.paylinkSecretKey?.trim() ||
+    storeSettings.paylinkSecretKey?.trim() ||
+    process.env.PAYLINK_SECRET_KEY?.trim() ||
+    '';
 
-  const isTestMode =
-    storeSettings.paylinkTestMode !== false &&
-    (storeSettings.paylinkTestMode === true ||
-      apiId.startsWith('APP_ID_') ||
-      process.env.PAYLINK_MODE === 'test');
+  // Respect explicit Live mode (paylinkTestMode === false); never force sandbox on APP_ID_ prefix
+  const explicitLiveMode = storeSettings.paylinkTestMode === false && process.env.PAYLINK_MODE !== 'test';
+  const hasCustomCredentials = Boolean(configuredApiId && configuredSecretKey);
+
+  if (explicitLiveMode && (!hasCustomCredentials || configuredApiId === PaylinkGateway.DEFAULT_SANDBOX_API_ID)) {
+    return {
+      success: false,
+      status: 'error',
+      orderId,
+      paymentId: transactionNo,
+      statusCode: 400,
+      error: 'Paylink Live credentials are not configured on the merchant store.',
+    };
+  }
+
+  const apiId = configuredApiId || PaylinkGateway.DEFAULT_SANDBOX_API_ID;
+  const secretKey = configuredSecretKey || PaylinkGateway.DEFAULT_SANDBOX_SECRET;
+  const isTestMode = explicitLiveMode ? false : true;
 
   let invoiceDetails: any;
   try {
@@ -77,7 +91,7 @@ export async function reconcilePaylinkPayment(options: {
   }
 
   // Atomic state transaction
-  return await db.runTransaction(async (transaction: any) => {
+  const txResult = await db.runTransaction(async (transaction: any) => {
     const orderRef = storeRef.collection('orders').doc(orderId);
     const orderSnap = await transaction.get(orderRef);
 
@@ -204,15 +218,33 @@ export async function reconcilePaylinkPayment(options: {
     }
 
     if (orderStatusStr === 'declined' || orderStatusStr === 'canceled') {
+      const nowIso = new Date().toISOString();
       transaction.update(orderRef, {
-        status: 'Cancelled',
+        status: 'Payment Failed',
         paymentStatus: 'failed',
         paymentNotes: `Paylink status: ${invoiceDetails.orderStatus}`,
-        updatedAt: new Date().toISOString(),
+        trackingNotes: 'تعذر إتمام عملية الدفع الإلكتروني عبر بايلينك.',
+        updatedAt: nowIso,
       });
+
+      const trackingDocRef = db.collection('tracking').doc(orderId);
+      transaction.set(
+        trackingDocRef,
+        {
+          orderId,
+          storeId: realStoreId,
+          status: 'Payment Failed',
+          paymentStatus: 'Failed',
+          trackingNotes: 'تعذر إتمام عملية الدفع الإلكتروني عبر بايلينك.',
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+
       return {
         success: false,
         status: 'failed',
+        shouldReleaseStock: true,
         orderId,
         paymentId: transactionNo,
         statusCode: 400,
@@ -229,10 +261,20 @@ export async function reconcilePaylinkPayment(options: {
       message: `Paylink orderStatus is ${invoiceDetails.orderStatus}. Awaiting settlement.`,
     };
   });
+
+  // Release reserved stock idempotently after failed/canceled Paylink payment
+  if ((txResult as any)?.shouldReleaseStock) {
+    releaseOrderStock(realStoreId, orderId, `paylink_${(invoiceDetails.orderStatus || 'failed').toLowerCase()}`).catch(
+      (stockErr) => console.warn('Paylink stock release warning:', stockErr)
+    );
+  }
+
+  return txResult;
 }
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 

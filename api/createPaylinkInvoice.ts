@@ -4,6 +4,7 @@ import { PaylinkGateway } from './_paylinkService';
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 
@@ -54,23 +55,40 @@ export default async function handler(req: any, res: any) {
     const privateSnap = await storeRef.collection('private').doc('payment').get();
     const privateData = privateSnap.exists ? privateSnap.data() || {} : {};
 
-    const apiId =
-      privateData.paylinkApiId ||
-      storeSettings.paylinkApiId ||
-      process.env.PAYLINK_API_ID ||
-      PaylinkGateway.DEFAULT_SANDBOX_API_ID;
+    const configuredApiId =
+      privateData.paylinkApiId?.trim() ||
+      storeSettings.paylinkApiId?.trim() ||
+      process.env.PAYLINK_API_ID?.trim() ||
+      '';
 
-    const secretKey =
-      privateData.paylinkSecretKey ||
-      storeSettings.paylinkSecretKey ||
-      process.env.PAYLINK_SECRET_KEY ||
-      PaylinkGateway.DEFAULT_SANDBOX_SECRET;
+    const configuredSecretKey =
+      privateData.paylinkSecretKey?.trim() ||
+      storeSettings.paylinkSecretKey?.trim() ||
+      process.env.PAYLINK_SECRET_KEY?.trim() ||
+      '';
 
-    const isTestMode =
-      storeSettings.paylinkTestMode !== false &&
-      (storeSettings.paylinkTestMode === true ||
-        apiId.startsWith('APP_ID_') ||
-        process.env.PAYLINK_MODE === 'test');
+    // Respect explicit Live mode (paylinkTestMode === false); never force sandbox on APP_ID_ prefix
+    const explicitLiveMode = storeSettings.paylinkTestMode === false && process.env.PAYLINK_MODE !== 'test';
+    const hasCustomCredentials = Boolean(configuredApiId && configuredSecretKey);
+
+    if (explicitLiveMode && (!hasCustomCredentials || configuredApiId === PaylinkGateway.DEFAULT_SANDBOX_API_ID)) {
+      return res.status(400).json({
+        error: 'بوابة بايلينك مضبوطة على الوضع الحقيقي (Live) ولكن لم يتم إدخال مفاتيح الربط الحقيقية في إعدادات المتجر.',
+        success: false,
+      });
+    }
+
+    const apiId = configuredApiId || PaylinkGateway.DEFAULT_SANDBOX_API_ID;
+    const secretKey = configuredSecretKey || PaylinkGateway.DEFAULT_SANDBOX_SECRET;
+    const isTestMode = explicitLiveMode ? false : true;
+
+    const orderGrandTotal = Number(orderData.grandTotal || 0);
+    if (orderGrandTotal < 5) {
+      return res.status(400).json({
+        error: 'الحد الأدنى للدفع الإلكتروني عبر بوابة بايلينك هو 5 ريال سعودي.',
+        success: false,
+      });
+    }
 
     const products = (orderData.items || []).map((item: any) => ({
       title: item.title || item.name || 'منتج',
@@ -78,17 +96,30 @@ export default async function handler(req: any, res: any) {
       qty: Number(item.quantity || 1),
     }));
 
+    const protocol = req.headers?.['x-forwarded-proto'] || 'https';
+    const hostOrigin = req.headers?.origin || (req.headers?.host ? `${protocol}://${req.headers.host}` : '');
+    const storeSlug = storeData.slug || storeSettings.storeSlug || storeSnap.id;
+    const defaultCallbackUrl = hostOrigin
+      ? `${hostOrigin}/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_callback=1`
+      : `/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_callback=1`;
+    const defaultCancelUrl = hostOrigin
+      ? `${hostOrigin}/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_cancel=1`
+      : `/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_cancel=1`;
+
+    const clientName = orderData.customerName || orderData.customer?.name || 'عميل المتجر';
+    const clientMobile = orderData.customerPhone || orderData.customer?.phone || '';
+
     const result = await PaylinkGateway.createInvoice(
       { apiId, secretKey, isTestMode },
       {
         orderNumber: orderId,
-        amount: orderData.grandTotal || 0,
-        callBackUrl: callBackUrl || `${req.headers.origin || 'https://storelink.sa'}/order/${orderId}?status=verify`,
-        cancelUrl: cancelUrl || `${req.headers.origin || 'https://storelink.sa'}/order/${orderId}?status=cancel`,
-        clientName: orderData.customer?.name || 'عميل المتجر',
-        clientMobile: orderData.customer?.phone || '',
-        currency: storeSettings.currency || 'SAR',
-        products: products.length > 0 ? products : [{ title: `طلب #${orderId}`, price: orderData.grandTotal, qty: 1 }],
+        amount: orderGrandTotal,
+        callBackUrl: callBackUrl || defaultCallbackUrl,
+        cancelUrl: cancelUrl || defaultCancelUrl,
+        clientName,
+        clientMobile,
+        currency: storeSettings.currency === 'ر.س' ? 'SAR' : storeSettings.currency || 'SAR',
+        products: products.length > 0 ? products : [{ title: `طلب #${orderId}`, price: orderGrandTotal, qty: 1 }],
       }
     );
 

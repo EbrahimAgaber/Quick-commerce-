@@ -46,6 +46,41 @@ import { LocationPickerModal } from './LocationPickerModal';
 import { TurnstileWidget } from '../common/TurnstileWidget';
 import { isSameSaudiCity, evaluateDeliveryZoneEligibility } from '../../utils/cityUtils';
 
+function isConfiguredBankIban(iban?: string): boolean {
+  const clean = (iban || '').replace(/\s+/g, '').trim().toUpperCase();
+  if (!clean) return false;
+  if (/^SA0+$/.test(clean) || /^0+$/.test(clean)) return false;
+  return clean.length >= 12;
+}
+
+function formatIbanDisplay(iban: string): string {
+  const clean = iban.replace(/\s+/g, '').trim().toUpperCase();
+  return clean.replace(/(.{4})(?=.)/g, '$1 ');
+}
+
+function copyTextSafely(text: string): boolean {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+      return true;
+    }
+  } catch {}
+  try {
+    if (typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 interface CheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -264,6 +299,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     paymentMethod.includes('تحويل') ||
     paymentMethod.toLowerCase().includes('bank');
 
+  const isOnlineCardSelected =
+    paymentMethod.includes('بطاق') ||
+    paymentMethod.includes('فيزا') ||
+    paymentMethod.includes('مدى') ||
+    paymentMethod.includes('Apple') ||
+    paymentMethod.includes('STC') ||
+    paymentMethod.toLowerCase().includes('card');
+
+  const rawBankIban = (settings.bankDetails?.iban || '').trim();
+  const hasValidBankIban = isConfiguredBankIban(rawBankIban);
+  const activeOnlineProvider = settings.paymentLinkProvider === 'moyasar' ? 'moyasar' : 'paylink';
+
   const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -408,8 +455,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const handleCopyIban = () => {
-    if (settings.bankDetails?.iban) {
-      navigator.clipboard.writeText(settings.bankDetails.iban);
+    if (hasValidBankIban) {
+      const cleanIban = rawBankIban.replace(/\s+/g, '').toUpperCase();
+      copyTextSafely(cleanIban);
       setCopiedIban(true);
       setTimeout(() => setCopiedIban(false), 2000);
     }
@@ -655,22 +703,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return;
       }
 
-      // If Bank Transfer, automatically send/open merchant WhatsApp notification with shopper name & order info
-      if (mappedPaymentMethod === 'bank_transfer' && settings.whatsappNumber?.trim()) {
-        try {
-          const waMsg = buildWhatsAppInvoiceMessage(
-            serverRes.order,
-            settings,
-            serverRes.order.storeSlug || settings.storeSlug
-          );
-          const waUrl = createWhatsAppUrl(settings.whatsappNumber, waMsg);
-          if (typeof window !== 'undefined' && typeof window.open === 'function') {
-            window.open(waUrl, '_blank');
-          }
-        } catch (waErr) {
-          console.debug('Auto WhatsApp notification note:', waErr);
-        }
-      }
+      // Attach storeSlug cleanly if missing on server response
+      const normalizedOrder: Order = {
+        ...serverRes.order,
+        storeSlug: serverRes.order.storeSlug || settings.storeSlug || storeId || '',
+      };
 
       // Persist customer profile to localStorage for future frictionless 1-tap checkout
       try {
@@ -687,22 +724,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       } catch {}
 
       if (mappedPaymentMethod === 'card' || mappedPaymentMethod === 'apple_pay' || mappedPaymentMethod === 'stc_pay') {
-        const provider = settings.paymentLinkProvider || 'paylink';
-        if (provider === 'moyasar') {
-          setPendingMoyasarOrder(serverRes.order);
+        if (activeOnlineProvider === 'moyasar') {
+          setPendingMoyasarOrder(normalizedOrder);
           setShowMoyasarModal(true);
         } else {
-          setPendingPaylinkOrder(serverRes.order);
+          setPendingPaylinkOrder(normalizedOrder);
           setShowPaylinkModal(true);
         }
         return;
       }
 
       // Track purchase event across marketing pixels
-      trackPurchase(serverRes.order, settings.currency);
+      trackPurchase(normalizedOrder, settings.currency);
 
-      // Success: pass verified server order to parent
-      onOrderSuccess(serverRes.order);
+      // Success: pass verified server order to parent (OrderSuccessModal provides direct WhatsApp CTA without mobile popup blocking)
+      onOrderSuccess(normalizedOrder);
     } catch (err: any) {
       setErrorMsg(err.message || 'حدث خطأ أثناء معالجة الطلب');
     } finally {
@@ -1132,85 +1168,198 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="space-y-2.5">
                 {availablePaymentMethods.map((method) => {
                   const isSelected = paymentMethod === method;
+                  const isMethodCod = method.includes('استلام') || method.toLowerCase().includes('cod');
+                  const isMethodBank =
+                    method.includes('بنكي') || method.includes('تحويل') || method.toLowerCase().includes('bank');
+                  const subtitle = isMethodCod
+                    ? 'ادفع نقداً أو بالبطاقة عند استلام طلبك'
+                    : isMethodBank
+                    ? hasValidBankIban
+                      ? `تحويل إلى ${settings.bankDetails?.bankName || 'حساب المتجر'} مع إرفاق الإيصال`
+                      : 'تحويل بنكي لحساب المتجر مع إرفاق الإيصال'
+                    : activeOnlineProvider === 'moyasar'
+                    ? 'دفع فوري آمن عبر بوابة ميسر (مدى / Apple Pay / بطاقة)'
+                    : 'دفع فوري آمن عبر بوابة بايلينك (مدى / Apple Pay / بطاقة)';
+
                   return (
                     <label
                       key={method}
-                      className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer transition-all ${
+                      className={`flex items-center justify-between gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all ${
                         isSelected
-                          ? 'bg-blue-50/40 text-stone-900 ring-2'
-                          : 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+                          ? 'bg-blue-50/45 text-stone-900 shadow-2xs ring-2 ring-blue-500/20'
+                          : 'border-stone-200 bg-white hover:bg-stone-50/80 text-stone-700'
                       }`}
                       style={{
                         borderColor: isSelected ? brand.accentColor : undefined,
                       }}
                     >
-                      <div className="flex items-center gap-2.5 text-xs font-bold">
+                      <div className="flex items-center gap-3 min-w-0">
                         <input
                           type="radio"
                           name="payment"
                           value={method}
                           checked={isSelected}
-                          onChange={() => setPaymentMethod(method)}
+                          onChange={() => {
+                            setPaymentMethod(method);
+                            setErrorMsg('');
+                          }}
+                          className="w-4 h-4 shrink-0"
                           style={{ accentColor: brand.accentColor }}
                         />
-                        <span>{method}</span>
+                        <div className="min-w-0">
+                          <span className="block text-xs sm:text-[13px] font-extrabold text-stone-900 truncate">
+                            {method}
+                          </span>
+                          <span className="block text-[11px] text-stone-500 mt-0.5 leading-snug">
+                            {subtitle}
+                          </span>
+                        </div>
                       </div>
 
-                      {method.includes('استلام') ? (
-                        <Banknote className="w-4 h-4 text-emerald-600" />
-                      ) : method.includes('بنكي') ? (
-                        <Building2 className="w-4 h-4" style={{ color: brand.accentColor }} />
-                      ) : (
-                        <CreditCard className="w-4 h-4 text-blue-600" />
-                      )}
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          isMethodCod
+                            ? 'bg-emerald-50 text-emerald-600'
+                            : isMethodBank
+                            ? 'bg-indigo-50 text-indigo-600'
+                            : 'bg-blue-50 text-blue-600'
+                        }`}
+                      >
+                        {isMethodCod ? (
+                          <Banknote className="w-4 h-4" />
+                        ) : isMethodBank ? (
+                          <Building2 className="w-4 h-4" />
+                        ) : (
+                          <CreditCard className="w-4 h-4" />
+                        )}
+                      </div>
                     </label>
                   );
                 })}
               </div>
 
-              {/* If Bank Transfer is selected, show copyable IBAN details and Mandatory Receipt Upload */}
+              {/* If Bank Transfer is selected, show prominent Bank Name, Account Holder & copyable IBAN + Receipt Upload */}
               {isBankTransferSelected && (
-                <div className="mt-3 p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
-                  {settings.bankDetails?.iban ? (
-                    <div className="space-y-2 pb-3 border-b border-stone-200">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-stone-800">{settings.bankDetails.bankName || 'الحساب البنكي للمتجر'}</span>
-                        <span className="text-stone-500">حساب المتجر الرسمي</span>
+                <div className="mt-3 p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3.5 text-xs">
+                  {hasValidBankIban ? (
+                    <div className="space-y-3 pb-3.5 border-b border-stone-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                            <Building2 className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <span className="font-extrabold text-stone-900 block">بيانات الحساب البنكي للمتجر</span>
+                            <span className="text-[10px] text-stone-500">حساب رسمي معتمد للتحويل</span>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold text-[11px] font-mono">
+                          المبلغ: {grandTotal.toLocaleString('en-US')} {settings.currency}
+                        </span>
                       </div>
-                      {settings.bankDetails.accountHolder && (
-                        <div className="text-stone-600">
-                          <span>المستفيد: </span>
-                          <span className="font-semibold text-stone-800">
-                            {settings.bankDetails.accountHolder}
+
+                      {/* Bank Name & Account Holder Grid */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="p-2.5 rounded-xl bg-white border border-stone-200">
+                          <span className="text-[10px] font-bold text-stone-400 block">اسم البنك</span>
+                          <span className="font-extrabold text-stone-900 text-xs">
+                            {settings.bankDetails?.bankName?.trim() || 'الحساب البنكي للمتجر'}
                           </span>
                         </div>
-                      )}
-                      <div className="flex items-center justify-between bg-white p-2 rounded-lg border border-stone-200">
-                        <code className="text-stone-900 font-mono text-xs select-all" dir="ltr">
-                          {settings.bankDetails.iban}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={handleCopyIban}
-                          className="flex items-center gap-1 text-[11px] font-bold py-0.5 px-2 rounded bg-stone-100 hover:bg-stone-200 text-stone-800 transition-colors cursor-pointer"
+                        <div className="p-2.5 rounded-xl bg-white border border-stone-200">
+                          <span className="text-[10px] font-bold text-stone-400 block">اسم المستفيد / صاحب الحساب</span>
+                          <span className="font-extrabold text-stone-900 text-xs">
+                            {settings.bankDetails?.accountHolder?.trim() || settings.storeName}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Prominent IBAN + One-Click Copy Button */}
+                      <div className="p-3 rounded-xl bg-white border-2 border-indigo-200/80 space-y-2 shadow-2xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-extrabold text-indigo-700 uppercase tracking-wide">
+                            رقم الآيبان (IBAN)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCopyIban}
+                            className={`flex items-center gap-1.5 text-[11px] font-bold py-1 px-2.5 rounded-lg transition-colors cursor-pointer ${
+                              copiedIban
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                            }`}
+                          >
+                            {copiedIban ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>تم نسخ الآيبان</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ الآيبان</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <code
+                          className="block text-stone-950 font-mono font-black text-xs sm:text-sm tracking-wider select-all break-all bg-stone-50 px-2.5 py-2 rounded-lg border border-stone-200 text-center"
+                          dir="ltr"
                         >
-                          {copiedIban ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>تم النسخ!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>نسخ الآيبان</span>
-                            </>
-                          )}
-                        </button>
+                          {formatIbanDisplay(rawBankIban)}
+                        </code>
+                      </div>
+
+                      {/* Clear Transfer Instructions */}
+                      <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200/80 text-[11px] text-blue-950 leading-relaxed">
+                        <strong>خطوات التحويل:</strong> 1) انسخ رقم الآيبان وحوّل مبلغ{' '}
+                        <strong className="font-mono">
+                          {grandTotal.toLocaleString('en-US')} {settings.currency}
+                        </strong>{' '}
+                        من تطبيق بنكك · 2) التقط صورة لإيصال التحويل · 3) أرفق الإيصال أدناه ليتم مراجعة طلبك واعتماده فوراً.
                       </div>
                     </div>
                   ) : (
-                    <div className="text-stone-600 pb-2 border-b border-stone-200">
-                      يرجى التحويل إلى الحساب البنكي للمتجر ثم إرفاق صورة إيصال التحويل أدناه.
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-amber-950">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <span className="font-extrabold block text-xs">
+                            لم يقم المتجر بإضافة رقم الآيبان (IBAN) بعد
+                          </span>
+                          <p className="text-[11px] text-amber-800 leading-relaxed">
+                            بيانات الحساب البنكي غير مكتملة حالياً في إعدادات المتجر. يمكنك التواصل مع المتجر عبر الواتساب للحصول على رقم الآيبان، أو اختيار وسيلة دفع أخرى متاحة أعلاه.
+                          </p>
+                        </div>
+                      </div>
+                      {(settings.bankDetails?.bankName?.trim() || settings.bankDetails?.accountHolder?.trim()) && (
+                        <div className="text-[11px] text-amber-900 bg-white/70 p-2 rounded-lg border border-amber-200/80 space-y-0.5">
+                          {settings.bankDetails?.bankName?.trim() && (
+                            <p>
+                              <strong>البنك:</strong> {settings.bankDetails.bankName}
+                            </p>
+                          )}
+                          {settings.bankDetails?.accountHolder?.trim() && (
+                            <p>
+                              <strong>المستفيد:</strong> {settings.bankDetails.accountHolder}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {settings.whatsappNumber?.trim() && (
+                        <a
+                          href={createWhatsAppUrl(
+                            settings.whatsappNumber,
+                            `السلام عليكم، أود إتمام طلبي بالتحويل البنكي من متجر ${settings.storeName} بقيمة ${grandTotal} ${settings.currency}. يرجى تزويدي برقم الآيبان (IBAN).`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>طلب رقم الآيبان عبر الواتساب</span>
+                        </a>
+                      )}
                     </div>
                   )}
 
@@ -1294,21 +1443,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               )}
 
-              {(paymentMethod.includes('بطاق') || paymentMethod.includes('فيزا') || paymentMethod.includes('مدى') || paymentMethod.includes('Apple') || paymentMethod.toLowerCase().includes('card')) && (
+              {isOnlineCardSelected && (
                 <div className="mt-3 p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-stone-900 flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>دفع إلكتروني فوري عبر بوابة بايلينك (Paylink)</span>
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        {activeOnlineProvider === 'moyasar'
+                          ? 'دفع إلكتروني فوري عبر بوابة ميسر (Moyasar)'
+                          : 'دفع إلكتروني فوري عبر بوابة بايلينك (Paylink)'}
+                      </span>
                     </span>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                       <Check className="w-3 h-3" />
                       <span>معتمد من SAMA</span>
                     </span>
                   </div>
 
                   <p className="text-stone-600 leading-relaxed text-[11px]">
-                    يتم الدفع بأمان وسرعة عبر بوابة بايلينك (Paylink) المعتمدة من البنك المركزي السعودي لدعم بطاقات مدى و Apple Pay و Visa و Mastercard.
+                    {activeOnlineProvider === 'moyasar'
+                      ? 'يتم الدفع بأمان وسرعة عبر بوابة ميسر (Moyasar) المعتمدة من البنك المركزي السعودي لدعم بطاقات مدى و Apple Pay و Visa و Mastercard.'
+                      : 'يتم الدفع بأمان وسرعة عبر بوابة بايلينك (Paylink) المعتمدة من البنك المركزي السعودي لدعم بطاقات مدى و Apple Pay و Visa و Mastercard.'}
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-bold">
@@ -1402,6 +1557,34 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Bank Transfer Summary Strip in Step 3 */}
+              {isBankTransferSelected && (
+                <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-indigo-950 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>ملخص التحويل البنكي</span>
+                    </span>
+                    {bankTransferReceiptDataUrl && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        تم إرفاق الإيصال ✓
+                      </span>
+                    )}
+                  </div>
+                  {hasValidBankIban && (
+                    <div className="text-[11px] text-indigo-900 space-y-0.5">
+                      <p>
+                        <strong>البنك:</strong> {settings.bankDetails?.bankName || 'حساب المتجر'}
+                        {settings.bankDetails?.accountHolder ? ` · ${settings.bankDetails.accountHolder}` : ''}
+                      </p>
+                      <p className="font-mono text-[11px]" dir="ltr">
+                        {formatIbanDisplay(rawBankIban)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Financial Summary */}
               <div className="p-3.5 rounded-2xl bg-stone-100/80 border border-stone-200 space-y-1.5 text-xs">
@@ -1522,10 +1705,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       {showPaylinkModal && pendingPaylinkOrder && (
         <PaylinkPaymentModal
           isOpen={showPaylinkModal}
-          onClose={() => setShowPaylinkModal(false)}
+          onClose={() => {
+            setShowPaylinkModal(false);
+            setErrorMsg('تم إغلاق نافذة الدفع قبل إتمام العملية. يمكنك المحاولة مجدداً أو الرجوع لاختيار طريقة دفع أخرى.');
+          }}
           order={pendingPaylinkOrder}
           settings={settings}
-          storeSlug={storeId}
+          storeSlug={storeId || settings.storeSlug}
           onPaymentSuccess={(paidOrder) => {
             setShowPaylinkModal(false);
             trackPurchase(paidOrder, settings.currency);
@@ -1541,10 +1727,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       {showMoyasarModal && pendingMoyasarOrder && (
         <MoyasarPaymentModal
           isOpen={showMoyasarModal}
-          onClose={() => setShowMoyasarModal(false)}
+          onClose={() => {
+            setShowMoyasarModal(false);
+            setErrorMsg('تم إغلاق نافذة الدفع قبل إتمام العملية. يمكنك المحاولة مجدداً أو الرجوع لاختيار طريقة دفع أخرى.');
+          }}
           order={pendingMoyasarOrder}
           settings={settings}
-          storeSlug={storeId}
+          storeSlug={storeId || settings.storeSlug}
           onPaymentSuccess={(paidOrder) => {
             setShowMoyasarModal(false);
             trackPurchase(paidOrder, settings.currency);

@@ -3,6 +3,7 @@ import { reconcileMoyasarPayment } from './_paymentReconcile';
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 

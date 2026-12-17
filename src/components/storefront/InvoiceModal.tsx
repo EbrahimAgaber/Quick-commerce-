@@ -23,9 +23,24 @@ import {
   Package,
   MapPin,
   Phone,
-  Tag
+  Tag,
+  Building2,
+  Copy,
+  Check
 } from 'lucide-react';
 import { createWhatsAppUrl, getOrderDeliveryPin } from '../../utils/whatsappInvoice';
+
+function isConfiguredBankIban(iban?: string): boolean {
+  const clean = (iban || '').replace(/\s+/g, '').trim().toUpperCase();
+  if (!clean) return false;
+  if (/^SA0+$/.test(clean) || /^0+$/.test(clean)) return false;
+  return clean.length >= 12;
+}
+
+function formatIbanDisplay(iban: string): string {
+  const clean = iban.replace(/\s+/g, '').trim().toUpperCase();
+  return clean.replace(/(.{4})(?=.)/g, '$1 ');
+}
 
 export type PrintDocumentFormat = 'a4' | 'thermal' | 'label';
 
@@ -49,6 +64,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [format, setFormat] = useState<PrintDocumentFormat>(isCustomerView ? 'a4' : initialFormat);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [trackingQrDataUrl, setTrackingQrDataUrl] = useState<string>('');
+  const [copiedIban, setCopiedIban] = useState<boolean>(false);
   const printableAreaRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -309,9 +325,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     (order.paymentMethod || '').toLowerCase().includes('cash') ||
     (order.paymentMethod || '').includes('استلام');
 
+  const isBankTransfer =
+    (order.paymentMethod || '').toLowerCase().includes('bank') ||
+    (order.paymentMethod || '').includes('تحويل') ||
+    (order.paymentMethod || '').includes('بنكي') ||
+    order.paymentStatus === 'pending_receipt_review';
+
+  const rawBankIban = (settings.bankDetails?.iban || '').trim();
+  const hasValidBankIban = isConfiguredBankIban(rawBankIban);
+
+  const handleCopyInvoiceIban = () => {
+    if (!hasValidBankIban) return;
+    navigator.clipboard?.writeText(rawBankIban.replace(/\s+/g, '').toUpperCase()).catch(() => {});
+    setCopiedIban(true);
+    setTimeout(() => setCopiedIban(false), 2000);
+  };
+
   const paymentMethodArabic = isCOD
     ? 'الدفع عند الاستلام (COD)'
-    : (order.paymentMethod || '').toLowerCase().includes('bank') || (order.paymentMethod || '').includes('تحويل')
+    : isBankTransfer
     ? 'تحويل بنكي'
     : order.paymentMethod || 'دفع إلكتروني';
 
@@ -800,6 +832,63 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Bank Transfer IBAN Details Section (for bank transfer orders) */}
+              {isBankTransfer && (
+                <div className="mt-4 p-3 rounded-xl bg-stone-50 border border-stone-300 text-stone-900 text-[11px] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-1.5">
+                    <span className="font-black flex items-center gap-1.5 text-stone-900">
+                      <Building2 className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                      <span>بيانات التحويل البنكي (Bank Transfer)</span>
+                    </span>
+                    <span className="font-bold text-[10px] px-2 py-0.5 rounded bg-stone-200 text-stone-800">
+                      {order.paymentStatus === 'paid' || order.status === 'Paid'
+                        ? 'تم اعتماد التحويل'
+                        : 'بانتظار مراجعة الإيصال'}
+                    </span>
+                  </div>
+                  {hasValidBankIban ? (
+                    <div className="space-y-1 pt-0.5">
+                      <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5">
+                        <span>
+                          <strong className="text-stone-600">البنك: </strong>
+                          {settings.bankDetails?.bankName?.trim() || 'الحساب البنكي للمتجر'}
+                        </span>
+                        <span>
+                          <strong className="text-stone-600">المستفيد: </strong>
+                          {settings.bankDetails?.accountHolder?.trim() || settings.storeName}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-stone-200">
+                        <code className="font-mono font-black text-xs text-stone-950 select-all break-all" dir="ltr">
+                          {formatIbanDisplay(rawBankIban)}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={handleCopyInvoiceIban}
+                          className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          {copiedIban ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span>تم النسخ</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>نسخ</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-stone-600 text-[10px]">
+                      لم يتم تسجيل رقم الآيبان في إعدادات المتجر — يرجى التواصل مع المتجر لتأكيد بيانات الحساب.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* QR Code Section */}
               <div className={`mt-5 pt-4 border-t ${format === 'thermal' ? 'border-dashed border-stone-400 text-center' : 'border-stone-300 flex items-center justify-between gap-4'}`}>

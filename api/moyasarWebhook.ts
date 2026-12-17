@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { getAdminFirestore } from './_firebaseAdmin';
-import { handleCors } from './_security';
+import { evaluateRateLimit, setRateLimitHeaders, getClientIp } from './_security';
 import { reconcileMoyasarPayment } from './_paymentReconcile';
 
 interface MoyasarWebhookPayload {
@@ -53,12 +53,20 @@ function safeTimingEqual(a: string, b: string): boolean {
  * 5. Reuses `reconcileMoyasarPayment` from `_paymentReconcile.ts`.
  */
 export default async function handler(req: any, res: any) {
-  if (!handleCors(req, res)) {
-    return res.status(403).json({ error: 'Origin not allowed.', success: false });
+  // Server-to-server webhook: do not enforce browser CORS Origin checks
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
   }
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed. Use POST.', success: false });
+  }
+
+  const clientIp = getClientIp(req);
+  const rateLimit = await evaluateRateLimit(`moyasar_webhook_${clientIp}`, 60, 10 * 60 * 1000);
+  setRateLimitHeaders(res, rateLimit);
+  if (!rateLimit.allowed) {
+    return res.status(429).json({ error: 'Too many webhook requests.', success: false });
   }
 
   const payload = req.body as MoyasarWebhookPayload;

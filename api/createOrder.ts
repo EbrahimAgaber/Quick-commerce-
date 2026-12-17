@@ -53,6 +53,7 @@ function normalizePhone(p: string): string {
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
+    if (res.writableEnded) return;
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 
@@ -362,15 +363,20 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      // 6. Server-side Shipping Fee Calculation
+      // 6. Server-side Shipping Fee & Grand Total Calculation
+      // Pickup orders always have 0 shipping; free shipping threshold is evaluated on post-discount subtotal
+      const discountedSubtotal = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
+      const isPickup = customer.deliveryType === 'pickup';
       const freeShippingThreshold = Number(settings.freeShippingThreshold) || 0;
       const standardShippingRate = Number(settings.standardShippingRate) || 0;
-      const qualifiesForFreeShipping = freeShippingThreshold > 0 && subtotal >= freeShippingThreshold;
-      const shippingFee = qualifiesForFreeShipping ? 0 : standardShippingRate;
+      const qualifiesForFreeShipping =
+        freeShippingThreshold > 0
+          ? discountedSubtotal >= freeShippingThreshold
+          : standardShippingRate === 0;
+      const shippingFee = isPickup ? 0 : qualifiesForFreeShipping ? 0 : standardShippingRate;
 
       // 7. Calculate Grand Total
-      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
-      const grandTotal = discountedSubtotal + shippingFee;
+      const grandTotal = Math.round((discountedSubtotal + shippingFee) * 100) / 100;
 
       // 8. Generate Unique Order ID with Collision Check
       let orderId = '';
@@ -428,6 +434,7 @@ export default async function handler(req: any, res: any) {
       const fullOrderRecord = {
         id: orderId,
         storeId,
+        storeSlug: storeData.slug || settings.storeSlug || '',
         timestamp,
         deliveryPin,
         customerName: customer.name.trim(),

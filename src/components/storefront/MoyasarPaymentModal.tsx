@@ -1,15 +1,16 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Order, StoreSettings } from '../../types/store';
 import { StoreManager } from '../../services/storeManager';
-import { 
-  X, 
-  ShieldCheck, 
-  Lock, 
-  AlertCircle, 
-  CheckCircle2, 
-  Loader2, 
+import {
+  X,
+  ShieldCheck,
+  Lock,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
   CreditCard,
-  Sparkles
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 
 declare global {
@@ -33,7 +34,7 @@ interface MoyasarPaymentModalProps {
 const MOYASAR_CSS_URL = 'https://cdn.jsdelivr.net/npm/moyasar-payment-form@2.3.0/dist/moyasar.css';
 const MOYASAR_JS_URL = 'https://cdn.jsdelivr.net/npm/moyasar-payment-form@2.3.0/dist/moyasar.umd.min.js';
 
-// Default public sandbox key if merchant hasn't entered a custom key yet
+// Default public sandbox key used ONLY in test/sandbox mode when merchant hasn't entered a custom key yet
 const DEFAULT_SANDBOX_KEY = 'pk_test_vcFUAGwCU4x8MrjiqqnUS4Vjy3AnFsXZoEi2qTyg';
 
 export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
@@ -50,96 +51,160 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
   const [paymentSuccess, setPaymentSuccess] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [lastPaymentId, setLastPaymentId] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const formMountedRef = useRef<boolean>(false);
 
+  const canonicalStoreId = order.storeId || storeSlug || settings.storeSlug || (settings as any).id || 'store_aurora_01';
   const amountInHalalas = Math.round((order.grandTotal || 0) * 100);
-  const rawKey = settings.moyasarPublishableKey?.trim() || (import.meta as any).env?.VITE_MOYASAR_PUBLISHABLE_KEY || '';
-  const publishableKey =
-    rawKey && /^pk_(test|live)_[a-zA-Z0-9]+$/.test(rawKey) && !rawKey.includes('xxx')
-      ? rawKey
-      : DEFAULT_SANDBOX_KEY;
+  const rawKey = (
+    settings.moyasarPublishableKey?.trim() ||
+    (import.meta as any).env?.VITE_MOYASAR_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
+  const hasValidKeyFormat = Boolean(rawKey && /^pk_(test|live)_[a-zA-Z0-9]+$/.test(rawKey) && !rawKey.includes('xxx'));
+  const explicitLiveMode = settings.moyasarTestMode === false;
+  const missingLiveKey = explicitLiveMode && (!hasValidKeyFormat || !rawKey.startsWith('pk_live_'));
 
-  const isTestMode =
-    settings.moyasarTestMode !== false ||
-    publishableKey.startsWith('pk_test_');
+  const publishableKey = hasValidKeyFormat ? rawKey : DEFAULT_SANDBOX_KEY;
+  const isTestMode = !explicitLiveMode || publishableKey.startsWith('pk_test_');
 
-  // Load Moyasar CSS & JS SDK dynamically
+  // Gate 1-tap sandbox simulator strictly to local dev or explicit demo mode (never live production shoppers)
+  const isDevOrDemoEnv =
+    Boolean((import.meta as any).env?.DEV) ||
+    (import.meta as any).env?.VITE_DEMO_MODE === 'true' ||
+    canonicalStoreId === 'store_aurora_01';
+  const canSimulateSandbox = isTestMode && isDevOrDemoEnv;
+
+  // Close on Escape unless verifying
   useEffect(() => {
-    if (!isOpen) {
-      formMountedRef.current = false;
-      return;
-    }
-
-    setIsLoadingScript(true);
-    setScriptError(null);
-    setStatusMessage('');
-
-    // 1. Inject Stylesheet if not already present
-    if (!document.querySelector(`link[href="${MOYASAR_CSS_URL}"]`)) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = MOYASAR_CSS_URL;
-      document.head.appendChild(link);
-    }
-
-    // 2. Load SDK Script
-    const initForm = () => {
-      setIsLoadingScript(false);
-      mountMoyasarForm();
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isVerifying) onClose();
     };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isVerifying, onClose]);
 
-    if (window.Moyasar) {
-      initForm();
-      return;
-    }
+  const verifyPaymentWithServer = useCallback(
+    async (paymentId: string, allowDemoBypass = false) => {
+      setIsVerifying(true);
+      setLastPaymentId(paymentId);
+      setStatusMessage('جاري التحقق من عملية الدفع مع البنك واعتماد الطلب...');
 
-    let existingScript = document.querySelector(`script[src="${MOYASAR_JS_URL}"]`) as HTMLScriptElement | null;
-    if (existingScript) {
-      existingScript.addEventListener('load', initForm);
-      existingScript.addEventListener('error', () => {
-        setIsLoadingScript(false);
-        setScriptError('تعذر تحميل بوابة الدفع الإلكتروني. يرجى التحقق من اتصالك بالإنترنت.');
-      });
-      return;
-    }
+      try {
+        let serverVerified = false;
+        let serverError = '';
 
-    const script = document.createElement('script');
-    script.src = MOYASAR_JS_URL;
-    script.async = true;
-    script.onload = initForm;
-    script.onerror = () => {
-      setIsLoadingScript(false);
-      setScriptError('تعذر تحميل واجهة الدفع الإلكتروني. يرجى مراجعة إعدادات الاتصال.');
-    };
-    document.body.appendChild(script);
+        try {
+          const verifyRes = await fetch('/api/verifyPayment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              storeId: canonicalStoreId,
+              orderId: order.id,
+              paymentId,
+            }),
+          });
+          const contentType = verifyRes.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const data = await verifyRes.json();
+            if (verifyRes.ok && data.success && data.status === 'Paid') {
+              serverVerified = true;
+            } else if (verifyRes.ok && data.success && data.status === 'pending') {
+              serverError = 'عملية الدفع لا تزال قيد المعالجة لدى البنك. يرجى الانتظار لحظات ثم الضغط على إعادة التحقق.';
+            } else {
+              serverError = data.error || 'لم يتم تأكيد الدفع من قبل الخادم.';
+            }
+          } else {
+            serverError = 'تعذر الاتصال بخادم التحقق من الدفع. يرجى المحاولة مرة أخرى.';
+          }
+        } catch {
+          serverError = 'تعذر الوصول إلى خادم التحقق من الدفع. يرجى التحقق من اتصالك والمحاولة مجدداً.';
+        }
 
-    return () => {
-      formMountedRef.current = false;
-    };
-  }, [isOpen, order.id, order.grandTotal]);
+        // Strict server verification for all real stores (no client-side Paid bypass)
+        if (!serverVerified && !(allowDemoBypass && isDevOrDemoEnv)) {
+          setIsVerifying(false);
+          const msg =
+            serverError ||
+            'تعذر التحقق من نجاح عملية الدفع مع البنك. يرجى إعادة التحقق أو تجربة وسيلة دفع أخرى.';
+          setStatusMessage(msg);
+          if (onPaymentFailed) onPaymentFailed(msg);
+          return;
+        }
 
-  const mountMoyasarForm = () => {
+        const updatedOrder: Order = {
+          ...order,
+          status: 'Paid',
+          paymentStatus: 'paid',
+          paymentId,
+          paidAt: new Date().toISOString(),
+          trackingNotes: `تم استلام الدفع الإلكتروني بنجاح (معرف العملية: ${paymentId}). الطلب مؤكد وجاري التجهيز.`,
+        };
+
+        await StoreManager.updateOrderInStore(canonicalStoreId, updatedOrder);
+
+        setPaymentSuccess(true);
+        setIsVerifying(false);
+        setStatusMessage('');
+
+        setTimeout(() => {
+          onPaymentSuccess(updatedOrder);
+        }, 1000);
+      } catch (err: any) {
+        console.error('Error during payment processing:', err);
+        setIsVerifying(false);
+        const msg = 'حدث خطأ أثناء اعتماد حالة الدفع للطلب. يرجى إعادة التحقق أو التواصل مع الدعم الفني.';
+        setStatusMessage(msg);
+        if (onPaymentFailed) onPaymentFailed(err?.message || msg);
+      }
+    },
+    [canonicalStoreId, isDevOrDemoEnv, onPaymentFailed, onPaymentSuccess, order]
+  );
+
+  const handlePaymentCompletion = useCallback(
+    async (paymentData: any) => {
+      const paymentId = paymentData?.id;
+      if (!paymentId) {
+        const msg = 'لم يتم استلام معرف عملية الدفع من بوابة ميسر. يرجى المحاولة مرة أخرى.';
+        setStatusMessage(msg);
+        if (onPaymentFailed) onPaymentFailed(msg);
+        return;
+      }
+
+      if (paymentData?.status && paymentData.status !== 'paid') {
+        const msg = 'فشلت عملية الدفع أو تم رفضها من قبل البنك. يرجى استخدام بطاقة أخرى.';
+        setStatusMessage(msg);
+        if (onPaymentFailed) onPaymentFailed(msg);
+        return;
+      }
+
+      await verifyPaymentWithServer(paymentId, false);
+    },
+    [onPaymentFailed, verifyPaymentWithServer]
+  );
+
+  const mountMoyasarForm = useCallback(() => {
     if (!window.Moyasar || formMountedRef.current) return;
 
     const container = document.getElementById('mysr-form-container');
     if (!container) return;
 
-    // Reset container HTML to prevent double mounting
     container.innerHTML = '';
     formMountedRef.current = true;
 
     try {
-      const targetSlug = storeSlug || '';
+      const targetSlug = storeSlug || settings.storeSlug || canonicalStoreId;
       const callbackUrl = `${window.location.origin}/?store=${encodeURIComponent(targetSlug)}&order=${encodeURIComponent(order.id)}&pay_callback=1`;
 
       // Moyasar SDK requires Apple Pay label to strictly match ASCII characters only (/^[\x20-\x7E]+$/)
       const sanitizedStoreName = (settings.storeName || '')
         .replace(/[^\x20-\x7E]/g, '')
         .trim();
-      const sanitizedSlug = (storeSlug || '').replace(/[^\x20-\x7E]/g, '').trim();
+      const sanitizedSlug = (targetSlug || '').replace(/[^\x20-\x7E]/g, '').trim();
       const asciiLabel = sanitizedStoreName || sanitizedSlug || 'QuickStore';
 
-      // Detect native Apple Pay support in the current browser/device session
       const supportsApplePay =
         typeof window !== 'undefined' &&
         typeof (window as any).ApplePaySession === 'function' &&
@@ -157,6 +222,10 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
         callback_url: callbackUrl,
         methods: activeMethods,
         supported_networks: ['mada', 'visa', 'mastercard'],
+        metadata: {
+          storeId: canonicalStoreId,
+          orderId: order.id,
+        },
       };
 
       if (supportsApplePay) {
@@ -182,95 +251,108 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
       console.warn('Moyasar form init warning:', err);
       setScriptError(err?.message || 'حدث خطأ أثناء تهيئة نافذة الدفع.');
     }
-  };
+  }, [
+    amountInHalalas,
+    canonicalStoreId,
+    handlePaymentCompletion,
+    onPaymentFailed,
+    order.id,
+    publishableKey,
+    settings.storeName,
+    settings.storeSlug,
+    storeSlug,
+  ]);
 
-  const handlePaymentCompletion = async (paymentData: any) => {
-    setIsVerifying(true);
-    setStatusMessage('جاري التحقق من عملية الدفع واعتماد الطلب...');
-
-    const paymentId = paymentData?.id || `pay_${Math.random().toString(36).substring(2, 9)}`;
-
-    // Strict rejection of any non-paid status reported by the gateway
-    if (paymentData?.status && paymentData.status !== 'paid') {
-      setIsVerifying(false);
-      setStatusMessage('فشلت عملية الدفع أو تم رفضها من قبل البنك. يرجى استخدام بطاقة أخرى.');
-      if (onPaymentFailed) onPaymentFailed('فشلت عملية الدفع أو تم رفضها من قبل البنك.');
+  // Load Moyasar CSS & JS SDK dynamically
+  useEffect(() => {
+    if (!isOpen) {
+      formMountedRef.current = false;
       return;
     }
 
-    try {
-      const canonicalStoreId = order.storeId || storeSlug || (settings as any).id || 'store_aurora_01';
+    setScriptError(null);
+    setStatusMessage('');
+    setLastPaymentId(null);
+    setPaymentSuccess(false);
 
-      // 1. Try server-side verification if serverless functions are configured
-      let serverVerified = false;
-      try {
-        const verifyRes = await fetch('/api/verifyPayment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            storeId: canonicalStoreId,
-            orderId: order.id,
-            paymentId,
-          }),
-        });
-        if (verifyRes.ok) {
-          const data = await verifyRes.json();
-          if (data.success) {
-            serverVerified = true;
-          }
-        }
-      } catch (e) {
-        // Fallback to local verified order update
-      }
-
-      // If not verified on server and not in test mode, check if client paymentData was explicit
-      if (!serverVerified && !settings.moyasarTestMode && (!paymentData || paymentData.status !== 'paid')) {
-        setIsVerifying(false);
-        setStatusMessage('تعذر التحقق من نجاح عملية الدفع مع البنك. يرجى مراجعة البنك أو تجربة وسيلة دفع أخرى.');
-        if (onPaymentFailed) onPaymentFailed('تعذر التحقق من نجاح العملية مع البنك.');
-        return;
-      }
-
-      // 2. Update order in local store state with Paid status & payment ID
-      const updatedOrder: Order = {
-        ...order,
-        status: 'Paid',
-        paymentId,
-        paidAt: new Date().toISOString(),
-        trackingNotes: `تم استلام الدفع الإلكتروني بنجاح (معرف العملية: ${paymentId}). الطلب مؤكد وجاري التجهيز.`,
-      };
-
-      await StoreManager.updateOrderInStore(canonicalStoreId, updatedOrder);
-
-      setPaymentSuccess(true);
-      setIsVerifying(false);
-
-      setTimeout(() => {
-        onPaymentSuccess(updatedOrder);
-      }, 1200);
-    } catch (err: any) {
-      console.error('Error during payment processing:', err);
-      setIsVerifying(false);
-      setStatusMessage('حدث خطأ أثناء اعتماد حالة الدفع للطلب. يرجى التواصل مع الدعم الفني.');
-      if (onPaymentFailed) onPaymentFailed(err?.message || 'تعذر اعتماد الدفع.');
+    if (missingLiveKey) {
+      setIsLoadingScript(false);
+      setScriptError(
+        'بوابة ميسر (Moyasar) مضبوطة على الوضع الحقيقي ولكن مفتاح النشر (pk_live_...) غير مكتمل في إعدادات المتجر. يرجى اختيار طريقة دفع أخرى أو التواصل مع المتجر.'
+      );
+      return;
     }
+
+    setIsLoadingScript(true);
+
+    if (!document.querySelector(`link[href="${MOYASAR_CSS_URL}"]`)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = MOYASAR_CSS_URL;
+      document.head.appendChild(link);
+    }
+
+    const initForm = () => {
+      setIsLoadingScript(false);
+      mountMoyasarForm();
+    };
+
+    const handleLoadError = () => {
+      setIsLoadingScript(false);
+      setScriptError('تعذر تحميل واجهة بوابة الدفع الإلكتروني. يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً.');
+    };
+
+    if (window.Moyasar) {
+      initForm();
+      return () => {
+        formMountedRef.current = false;
+      };
+    }
+
+    const existingScript = document.querySelector(`script[src="${MOYASAR_JS_URL}"]`) as HTMLScriptElement | null;
+    if (existingScript) {
+      existingScript.addEventListener('load', initForm);
+      existingScript.addEventListener('error', handleLoadError);
+      return () => {
+        existingScript.removeEventListener('load', initForm);
+        existingScript.removeEventListener('error', handleLoadError);
+        formMountedRef.current = false;
+      };
+    }
+
+    const script = document.createElement('script');
+    script.src = MOYASAR_JS_URL;
+    script.async = true;
+    script.onload = initForm;
+    script.onerror = handleLoadError;
+    document.body.appendChild(script);
+
+    return () => {
+      formMountedRef.current = false;
+    };
+  }, [isOpen, order.id, order.grandTotal, missingLiveKey, reloadNonce, mountMoyasarForm]);
+
+  const handleRetryLoad = () => {
+    formMountedRef.current = false;
+    const failedScript = document.querySelector(`script[src="${MOYASAR_JS_URL}"]`);
+    if (failedScript && !window.Moyasar) {
+      failedScript.remove();
+    }
+    setReloadNonce((n) => n + 1);
   };
 
-  // Immediate Sandbox Simulator for test & dev environments
+  // Sandbox Simulator strictly gated to local dev / demo store
   const handleSimulateSandboxPayment = async () => {
-    const fakePayment = {
-      id: `pay_test_${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-      status: 'paid',
-      amount: amountInHalalas,
-    };
-    await handlePaymentCompletion(fakePayment);
+    if (!canSimulateSandbox) return;
+    const fakePaymentId = `pay_test_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+    await verifyPaymentWithServer(fakePaymentId, true);
   };
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/75 backdrop-blur-xs overflow-y-auto">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="fixed inset-0" onClick={() => !isVerifying && onClose()} aria-hidden="true" />
 
       <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden z-10 border border-stone-200 my-auto flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200">
         {/* Header */}
@@ -290,8 +372,10 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
           </div>
 
           <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+            type="button"
+            onClick={() => !isVerifying && onClose()}
+            disabled={isVerifying}
+            className="w-8 h-8 rounded-full bg-stone-200 text-stone-600 hover:text-stone-900 disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -304,7 +388,7 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
             <span className="text-[11px] font-bold text-blue-900 block">المبلغ الإجمالي للدفع:</span>
             <span className="text-xs text-blue-700">رقم الطلب: #{order.id}</span>
           </div>
-          <div className="text-right">
+          <div className="text-left">
             <span className="text-lg font-black font-mono text-blue-950">
               {order.grandTotal.toLocaleString('en-US')} {settings.currency}
             </span>
@@ -332,7 +416,7 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
             <div className="py-12 flex flex-col items-center justify-center text-center space-y-3">
               <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
               <p className="text-xs font-bold text-stone-700">جاري تحميل واجهة الدفع الآمنة...</p>
-              <p className="text-[11px] text-stone-400">تشفير مصرفي معتمد من مؤسسة النقد (ساما)</p>
+              <p className="text-[11px] text-stone-400">تشفير مصرفي معتمد من البنك المركزي السعودي (ساما)</p>
             </div>
           )}
 
@@ -356,13 +440,45 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
             </div>
           )}
 
-          {/* Error Message */}
+          {/* Error Message + Recovery Actions */}
           {(scriptError || (statusMessage && !isVerifying && !paymentSuccess)) && (
-            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <span className="font-bold block">تنبيه أثناء الدفع:</span>
-                <p className="text-[11px] leading-relaxed">{scriptError || statusMessage}</p>
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 space-y-3 text-xs text-rose-800">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <span className="font-bold block">تنبيه أثناء الدفع:</span>
+                  <p className="text-[11px] leading-relaxed">{scriptError || statusMessage}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {lastPaymentId && (
+                  <button
+                    type="button"
+                    onClick={() => verifyPaymentWithServer(lastPaymentId, false)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة التحقق من الدفع</span>
+                  </button>
+                )}
+                {scriptError && !missingLiveKey && (
+                  <button
+                    type="button"
+                    onClick={handleRetryLoad}
+                    className="flex-1 py-2 px-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة تحميل البوابة</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="py-2 px-3 rounded-xl bg-white border border-rose-200 hover:bg-rose-100/50 text-rose-800 font-bold text-[11px] cursor-pointer"
+                >
+                  تغيير طريقة الدفع
+                </button>
               </div>
             </div>
           )}
@@ -370,11 +486,13 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
           {/* The Official Moyasar Form Container */}
           <div
             id="mysr-form-container"
-            className={`mysr-form transition-opacity ${isLoadingScript || isVerifying || paymentSuccess ? 'hidden' : 'block'}`}
+            className={`mysr-form transition-opacity ${
+              isLoadingScript || isVerifying || paymentSuccess || missingLiveKey ? 'hidden' : 'block'
+            }`}
           />
 
-          {/* Quick Sandbox Payment Simulator (Visible in Test Mode or fallback) */}
-          {isTestMode && !paymentSuccess && !isVerifying && (
+          {/* Quick Sandbox Payment Simulator (Strictly gated to local dev / demo store) */}
+          {canSimulateSandbox && !paymentSuccess && !isVerifying && (
             <div className="pt-3 border-t border-dashed border-stone-200">
               <button
                 type="button"
@@ -382,10 +500,10 @@ export const MoyasarPaymentModal: React.FC<MoyasarPaymentModalProps> = ({
                 className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>إتمام الدفع في وضع التجربة (Simulate Sandbox Approval)</span>
+                <span>إتمام الدفع في وضع التجربة (Demo Sandbox)</span>
               </button>
               <p className="text-center text-[10px] text-stone-400 mt-1.5">
-                مخصص لاختبار وتجربة إتمام الطلب بنجاح فوراً بدون إدخال بطاقة بنكية حقيقية.
+                متاح فقط في المتجر التجريبي / بيئة التطوير لتجربة دورة الطلب بدون بطاقة حقيقية.
               </p>
             </div>
           )}
