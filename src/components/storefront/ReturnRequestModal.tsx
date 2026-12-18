@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Order, StoreSettings } from '../../types/store';
 import { StoreManager } from '../../services/storeManager';
 import { createWhatsAppUrl } from '../../utils/whatsappInvoice';
+import { normalizeArabicDigits } from '../../utils/digits';
 import { 
   RotateCcw, 
   X, 
@@ -40,11 +41,14 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
   storeId,
   onSuccess,
 }) => {
+  const getItemKey = (item: { productId: string; variant?: string }) =>
+    `${item.productId}::${item.variant || ''}`;
+
   const [selectedItems, setSelectedItems] = useState<Record<string, number>>(() => {
     const init: Record<string, number> = {};
     if (Array.isArray(order.items)) {
       order.items.forEach((item) => {
-        init[item.productId] = item.quantity;
+        init[getItemKey(item)] = item.quantity;
       });
     }
     return init;
@@ -61,20 +65,20 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
 
   // Calculate return items payload
   const returnClaimItems = (order.items || [])
-    .filter((i) => (selectedItems[i.productId] || 0) > 0)
+    .filter((i) => (selectedItems[getItemKey(i)] || 0) > 0)
     .map((i) => ({
       productId: i.productId,
-      name: i.name,
-      quantity: selectedItems[i.productId] || 1,
+      name: i.variant ? `${i.name} (${i.variant})` : i.name,
+      quantity: selectedItems[getItemKey(i)] || 1,
       reason,
     }));
 
-  const handleToggleItem = (productId: string, maxQty: number) => {
+  const handleToggleItem = (itemKey: string, maxQty: number) => {
     setSelectedItems((prev) => {
-      const current = prev[productId] || 0;
+      const current = prev[itemKey] || 0;
       return {
         ...prev,
-        [productId]: current > 0 ? 0 : maxQty,
+        [itemKey]: current > 0 ? 0 : maxQty,
       };
     });
   };
@@ -218,12 +222,13 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
                   ١. حدد المنتجات المراد استرجاعها:
                 </label>
                 <div className="space-y-2">
-                  {(order.items || []).map((item) => {
-                    const isSelected = (selectedItems[item.productId] || 0) > 0;
+                  {(order.items || []).map((item, idx) => {
+                    const itemKey = getItemKey(item);
+                    const isSelected = (selectedItems[itemKey] || 0) > 0;
                     return (
                       <div
-                        key={item.productId}
-                        onClick={() => handleToggleItem(item.productId, item.quantity)}
+                        key={`${itemKey}-${idx}`}
+                        onClick={() => handleToggleItem(itemKey, item.quantity)}
                         className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
                           isSelected
                             ? 'bg-blue-50/70 border-blue-400 ring-1 ring-blue-300'
@@ -239,7 +244,10 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
                             {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                           </div>
                           <div>
-                            <span className="text-xs font-bold text-stone-900 block">{item.name}</span>
+                            <span className="text-xs font-bold text-stone-900 block">
+                              {item.name}
+                              {item.variant ? ` (${item.variant})` : ''}
+                            </span>
                             <span className="text-[11px] text-stone-500">
                               الكمية في الطلب: {item.quantity} | السعر:{' '}
                               {item.price.toLocaleString('ar-SA')} {settings.currency}
@@ -254,16 +262,16 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
                           >
                             <span className="text-stone-500 text-[11px]">الكمية للإرجاع:</span>
                             <select
-                              value={selectedItems[item.productId]}
+                              value={selectedItems[itemKey]}
                               onChange={(e) =>
                                 setSelectedItems({
                                   ...selectedItems,
-                                  [item.productId]: Number(e.target.value),
+                                  [itemKey]: Number(e.target.value),
                                 })
                               }
                               className="px-2 py-1 rounded-lg border border-blue-300 bg-white font-bold text-xs"
                             >
-                              {Array.from({ length: item.quantity }, (_, idx) => idx + 1).map((n) => (
+                              {Array.from({ length: Math.floor(item.quantity) }, (_, nIdx) => nIdx + 1).map((n) => (
                                 <option key={n} value={n}>
                                   {n}
                                 </option>
@@ -337,7 +345,7 @@ export const ReturnRequestModal: React.FC<ReturnRequestModalProps> = ({
                   type="text"
                   maxLength={4}
                   value={phoneLast4}
-                  onChange={(e) => setPhoneLast4(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => setPhoneLast4(normalizeArabicDigits(e.target.value).replace(/\D/g, ''))}
                   placeholder="مثال: 4567"
                   className="w-36 p-2.5 rounded-xl border border-stone-200 bg-stone-50 text-center font-mono text-sm tracking-widest text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900"
                 />

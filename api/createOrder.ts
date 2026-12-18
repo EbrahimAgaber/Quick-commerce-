@@ -6,7 +6,11 @@ import {
   getClientIp,
   verifyTurnstileToken,
 } from './_security';
-import { dispatchServerOrderNotifications } from './_notifications';
+import {
+  enqueueNotificationJobInTransaction,
+  processNotificationJob,
+  scheduleNotificationDispatch,
+} from './_notificationEngine';
 import { evaluateDeliveryZoneEligibility } from '../src/utils/cityUtils';
 
 interface OrderItemInput {
@@ -530,7 +534,20 @@ export default async function handler(req: any, res: any) {
         returnEligibleUntil: null,
       });
 
+      // 12b. Atomically enqueue durable notification job for immediately actionable orders (skip Pending Payment)
+      if (initialStatus === 'Received') {
+        enqueueNotificationJobInTransaction(transaction, storeRef, {
+          storeId,
+          orderId,
+          eventType: 'order.created',
+          order: fullOrderRecord,
+          settings,
+          webhookSecret: privateData.webhookSecret,
+        });
+      }
+
       return {
+        isExisting: false,
         orderId,
         subtotal,
         discountAmount,
@@ -544,10 +561,20 @@ export default async function handler(req: any, res: any) {
       };
     });
 
-    // 13. Asynchronously dispatch server-side merchant notifications (Telegram, Outbound Signed Webhook)
-    dispatchServerOrderNotifications(result.order, result.settings, result.webhookSecret).catch((notifErr) => {
-      console.warn('Server notification background task warning:', notifErr);
-    });
+    // 13. Reliably dispatch server-side merchant notifications (FCM Push, Resend Email, Telegram, Signed Webhook)
+    // Skip for idempotent replays and Pending Payment online orders (which notify on Paid webhook/verification).
+    if (!result.isExisting && result.status === 'Received') {
+      await scheduleNotificationDispatch(() =>
+        processNotificationJob({
+          storeId,
+          orderId: result.orderId,
+          eventType: 'order.created',
+          order: result.order,
+          settings: result.settings,
+          webhookSecret: result.webhookSecret,
+        })
+      );
+    }
 
     return res.status(200).json({
       success: true,

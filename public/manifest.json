@@ -1,0 +1,27 @@
+{
+  "name": "Quick E-Commerce",
+  "short_name": "QuickStore",
+  "description": "منصة إنشاء وإدارة المتاجر الإلكترونية السريعة مع إشعارات فورية للطلبات.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/?view=dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0B253F",
+  "icons": [
+    {
+      "src": "/og-image.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/og-image.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

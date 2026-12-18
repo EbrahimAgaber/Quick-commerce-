@@ -1,6 +1,7 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
 import { getAuth, Auth } from 'firebase-admin/auth';
+import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
 let appInstance: App | null = null;
 
@@ -53,6 +54,11 @@ export function getAdminFirestore(): Firestore {
 export function getAdminAuth(): Auth {
   const app = getFirebaseAdminApp();
   return getAuth(app);
+}
+
+export function getAdminMessaging(): Messaging {
+  const app = getFirebaseAdminApp();
+  return getMessaging(app);
 }
 
 /**

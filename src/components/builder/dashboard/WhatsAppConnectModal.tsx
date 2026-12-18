@@ -26,6 +26,7 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
   });
   const [loading, setLoading] = useState<boolean>(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState<boolean>(false);
   const pollIntervalRef = useRef<any>(null);
 
   const primaryColor = brandTheme?.primaryColor || '#0B253F';
@@ -43,6 +44,7 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      setConfirmDisconnect(false);
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       return;
     }
@@ -68,7 +70,7 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
   };
 
   const handleDisconnect = async () => {
-    if (!confirm('هل أنت متأكد من رغبتك في تسجيل الخروج من جلسة الواتساب؟')) return;
+    setConfirmDisconnect(false);
     setLoading(true);
     await WhatsAppClientBridge.disconnect();
     await checkStatus();
@@ -80,7 +82,12 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/70 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/70 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="whatsapp-connect-modal-title"
+    >
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-stone-200 z-10 animate-in fade-in zoom-in-95 duration-200">
@@ -94,15 +101,17 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
               <Smartphone className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base">ربط واتساب المتجر (الإرسال التلقائي)</h3>
+              <h3 id="whatsapp-connect-modal-title" className="font-bold text-base">ربط واتساب المتجر (الإرسال التلقائي)</h3>
               <p className="text-xs text-stone-300">إرسال تفاصيل الشحن للمناديب في الخلفية دون فتح الويب</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="إغلاق نافذة ربط واتساب"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
@@ -144,15 +153,41 @@ export const WhatsAppConnectModal: React.FC<WhatsAppConnectModalProps> = ({
               </div>
 
               <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>قطع الاتصال وتسجيل الخروج</span>
-                </button>
+                {confirmDisconnect ? (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2.5 text-center">
+                    <p className="text-xs font-bold text-rose-800">
+                      هل أنت متأكد من تسجيل الخروج من جلسة الواتساب؟
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDisconnect(false)}
+                        disabled={loading}
+                        className="flex-1 py-2 px-3 rounded-lg bg-white border border-stone-200 text-stone-700 hover:bg-stone-50 text-xs font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDisconnect}
+                        disabled={loading}
+                        className="flex-1 py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        تأكيد قطع الاتصال
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDisconnect(true)}
+                    disabled={loading}
+                    className="w-full py-2.5 px-4 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>قطع الاتصال وتسجيل الخروج</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (

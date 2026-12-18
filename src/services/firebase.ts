@@ -202,3 +202,20 @@ export function isCurrentEmailVerified(): boolean {
   if (isDemoMode && !isFirebaseConfigured) return true;
   return Boolean(auth.currentUser?.emailVerified);
 }
+
+/**
+ * Safe lazy Firebase Cloud Messaging initializer for Web Push.
+ * Returns null in SSR, Vitest, Capacitor native shells, or unsupported browsers.
+ */
+export async function getFirebaseMessagingSafe(): Promise<import('firebase/messaging').Messaging | null> {
+  if (typeof window === 'undefined' || !isFirebaseConfigured) return null;
+  try {
+    const messagingMod = await import('firebase/messaging');
+    const supported = await messagingMod.isSupported();
+    if (!supported) return null;
+    return messagingMod.getMessaging(app);
+  } catch (err) {
+    console.warn('[Firebase Messaging] Not available in this environment:', err);
+    return null;
+  }
+}

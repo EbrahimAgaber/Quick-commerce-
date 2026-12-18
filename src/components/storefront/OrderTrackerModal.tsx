@@ -20,11 +20,13 @@ import {
   ShieldCheck,
   Store
 } from 'lucide-react';
-import { createWhatsAppUrl, getOrderDeliveryPin } from '../../utils/whatsappInvoice';
+import { createWhatsAppUrl } from '../../utils/whatsappInvoice';
 import { getPaymentMethodLabel, isOnlinePaymentMethod } from '../../utils/paymentEngine';
 import { InvoiceModal } from './InvoiceModal';
 import { ReturnRequestModal } from './ReturnRequestModal';
 import { MoyasarPaymentModal } from './MoyasarPaymentModal';
+import { PaylinkPaymentModal } from './PaylinkPaymentModal';
+import type { RecentShopperOrder } from './OrderSuccessModal';
 
 interface OrderTrackerModalProps {
   isOpen: boolean;
@@ -36,7 +38,7 @@ interface OrderTrackerModalProps {
   onReorder?: (order: Order) => void;
 }
 
-const STEPS: { status: OrderStatus; label: string; desc: string; icon: any }[] = [
+const DELIVERY_STEPS: { status: OrderStatus; label: string; desc: string; icon: any }[] = [
   {
     status: 'Received',
     label: 'تم استلام الطلب',
@@ -63,6 +65,33 @@ const STEPS: { status: OrderStatus; label: string; desc: string; icon: any }[] =
   },
 ];
 
+const PICKUP_STEPS: { status: OrderStatus; label: string; desc: string; icon: any }[] = [
+  {
+    status: 'Received',
+    label: 'تم استلام الطلب',
+    desc: 'تم تسجيل طلب الاستلام من الفرع بنجاح',
+    icon: Clock,
+  },
+  {
+    status: 'In Progress',
+    label: 'قيد التجهيز بالفرع',
+    desc: 'جاري تجهيز وتغليف طلبك في المتجر',
+    icon: Package,
+  },
+  {
+    status: 'Out for Delivery',
+    label: 'جاهز للاستلام',
+    desc: 'طلبك جاهز للاستلام من مقر المتجر',
+    icon: Store,
+  },
+  {
+    status: 'Delivered',
+    label: 'تم الاستلام بنجاح',
+    desc: 'تم تسليم الطلب للعميل في الفرع بنجاح',
+    icon: CheckCircle2,
+  },
+];
+
 export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   isOpen,
   onClose,
@@ -79,6 +108,33 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [showPayNowModal, setShowPayNowModal] = useState(false);
+  const [recentOrders, setRecentOrders] = useState<RecentShopperOrder[]>([]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const keysToTry = Array.from(
+      new Set([
+        `storelink_recent_orders_${storeId}`,
+        settings.storeSlug ? `storelink_recent_orders_${settings.storeSlug}` : '',
+      ].filter(Boolean))
+    );
+    const merged: RecentShopperOrder[] = [];
+    for (const key of keysToTry) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item) => {
+            if (item?.id && !merged.some((m) => m.id === item.id)) {
+              merged.push(item);
+            }
+          });
+        }
+      } catch {}
+    }
+    setRecentOrders(merged.slice(0, 10));
+  }, [isOpen, storeId, settings.storeSlug]);
 
   useEffect(() => {
     // Only auto-search if the customer just completed an order and clicked "Track This Order"
@@ -146,6 +202,18 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   }, [searchedOrder]);
 
   const currentStepIdx = searchedOrder ? getStepIndex(searchedOrder.status) : 0;
+  const activeSteps = searchedOrder?.deliveryType === 'pickup' ? PICKUP_STEPS : DELIVERY_STEPS;
+  const savedRecentMatch = searchedOrder
+    ? recentOrders.find((r) => r.id.toUpperCase() === searchedOrder.id.toUpperCase())
+    : undefined;
+  const resolvedDeliveryPin =
+    (searchedOrder?.deliveryPin && /^\d{4}$/.test(searchedOrder.deliveryPin)
+      ? searchedOrder.deliveryPin
+      : undefined) ||
+    (savedRecentMatch?.deliveryPin && /^\d{4}$/.test(savedRecentMatch.deliveryPin)
+      ? savedRecentMatch.deliveryPin
+      : undefined);
+  const activeOnlineProvider = settings.paymentLinkProvider === 'moyasar' ? 'moyasar' : 'paylink';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -224,6 +292,33 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                 <span>بحث</span>
               </button>
             </div>
+
+            {/* 1-Tap Recent Shopper Orders Chips */}
+            {!searchedOrder && recentOrders.length > 0 && (
+              <div className="pt-2 space-y-1.5">
+                <span className="text-[11px] font-bold text-stone-500 block">
+                  طلباتك الأخيرة على هذا الجهاز:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {recentOrders.map((rec) => (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchId(rec.id);
+                        handleSearch(rec.id);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-blue-50 border border-stone-200 hover:border-blue-300 text-xs font-bold text-stone-800 hover:text-blue-800 transition-colors cursor-pointer"
+                    >
+                      <span className="font-mono">#{rec.id}</span>
+                      <span className="text-[10px] text-stone-500 font-mono">
+                        ({Number(rec.total || 0).toLocaleString('en-US')} {settings.currency})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Searched Order Result */}
@@ -350,8 +445,9 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                 </div>
               )}
 
-              {/* Delivery PIN Badge for Active Orders */}
-              {searchedOrder.status !== 'Delivered' && 
+              {/* Delivery / Pickup PIN Badge for Active Orders (only when genuine PIN is available) */}
+              {resolvedDeliveryPin &&
+               searchedOrder.status !== 'Delivered' && 
                searchedOrder.status !== 'Cancelled' && 
                searchedOrder.status !== 'Returned' && 
                searchedOrder.status !== 'Refunded' && (
@@ -359,14 +455,20 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                   <div className="space-y-0.5">
                     <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-amber-600" />
-                      <span>كود تأكيد التسليم للمندوب:</span>
+                      <span>
+                        {searchedOrder.deliveryType === 'pickup'
+                          ? 'كود الاستلام من الفرع:'
+                          : 'كود تأكيد التسليم للمندوب:'}
+                      </span>
                     </span>
                     <p className="text-[11px] text-amber-800">
-                      يرجى تزويد مندوب التوصيل بهذا الكود عند وصول الشحنة لإتمام التسليم
+                      {searchedOrder.deliveryType === 'pickup'
+                        ? 'يرجى إبراز هذا الكود لموظف الفرع عند استلام طلبك'
+                        : 'يرجى تزويد مندوب التوصيل بهذا الكود عند وصول الشحنة لإتمام التسليم'}
                     </p>
                   </div>
                   <div className="text-2xl font-black font-mono tracking-widest text-amber-700 bg-white px-3.5 py-1 rounded-xl border border-amber-200 shadow-2xs select-all">
-                    {getOrderDeliveryPin(searchedOrder)}
+                    {resolvedDeliveryPin}
                   </div>
                 </div>
               )}
@@ -374,11 +476,15 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
               {/* Milestone Progress Stepper */}
               {searchedOrder.status !== 'Cancelled' ? (
                 <div className="py-2">
-                  <h4 className="text-xs font-bold text-stone-700 mb-4">مسار تجهيز وشحن الطلب:</h4>
+                  <h4 className="text-xs font-bold text-stone-700 mb-4">
+                    {searchedOrder.deliveryType === 'pickup'
+                      ? 'مسار تجهيز واستلام الطلب من الفرع:'
+                      : 'مسار تجهيز وشحن الطلب:'}
+                  </h4>
 
                   <div className="relative">
                     <div className="space-y-6 sm:space-y-0 sm:grid sm:grid-cols-4 gap-2">
-                      {STEPS.map((step, idx) => {
+                      {activeSteps.map((step, idx) => {
                         const Icon = step.icon;
                         const isDone = currentStepIdx >= idx;
                         const isCurrent = currentStepIdx === idx;
@@ -625,15 +731,29 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
           settings={settings}
           storeId={storeId}
           onSuccess={() => {
-            setShowReturnModal(false);
+            // Refresh order state in background while keeping ReturnRequestModal open on its success & WhatsApp confirmation view
             handleSearch(searchedOrder.id);
           }}
         />
       )}
 
-      {/* Pay Pending Order Modal */}
-      {searchedOrder && showPayNowModal && (
+      {/* Pay Pending Order Modal (respects merchant's active payment gateway) */}
+      {searchedOrder && showPayNowModal && activeOnlineProvider === 'moyasar' && (
         <MoyasarPaymentModal
+          isOpen={showPayNowModal}
+          onClose={() => setShowPayNowModal(false)}
+          order={searchedOrder}
+          settings={settings}
+          storeSlug={searchedOrder.storeSlug || settings.storeSlug}
+          onPaymentSuccess={(paidOrder) => {
+            setSearchedOrder(paidOrder);
+            setShowPayNowModal(false);
+          }}
+        />
+      )}
+
+      {searchedOrder && showPayNowModal && activeOnlineProvider !== 'moyasar' && (
+        <PaylinkPaymentModal
           isOpen={showPayNowModal}
           onClose={() => setShowPayNowModal(false)}
           order={searchedOrder}

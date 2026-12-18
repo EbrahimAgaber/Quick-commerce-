@@ -50,6 +50,7 @@ export const BrandCustomizerModal: React.FC<BrandCustomizerModalProps> = ({
   const [fontTestMessage, setFontTestMessage] = useState<string | null>(null);
   const [showSavedNotification, setShowSavedNotification] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [confirmClearCatalog, setConfirmClearCatalog] = useState(false);
 
   // Live injection whenever brandTheme changes
   useEffect(() => {
@@ -785,18 +786,37 @@ export const BrandCustomizerModal: React.FC<BrandCustomizerModalProps> = ({
                 </button>
 
                 {onClearAllProducts && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (confirm('هل ترغب في تفريغ المتجر للبدء بمتجر فارغ تماماً وإضافة منتجاتك الخاصة؟')) {
-                        onClearAllProducts();
-                        onClose();
-                      }
-                    }}
-                    className="px-3 py-2 text-xs font-semibold text-stone-600 hover:text-red-600 rounded-xl transition-colors cursor-pointer"
-                  >
-                    تفريغ المنتجات للبدء من الصفر
-                  </button>
+                  confirmClearCatalog ? (
+                    <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-xl">
+                      <span className="text-[11px] font-bold text-rose-800">تأكيد تفريغ كافة المنتجات؟</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearCatalog(false);
+                          onClearAllProducts();
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        تأكيد التفريغ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearCatalog(false)}
+                        className="px-2 py-1 bg-white border border-stone-200 text-stone-700 hover:bg-stone-50 rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearCatalog(true)}
+                      className="px-3 py-2 text-xs font-semibold text-stone-600 hover:text-red-600 rounded-xl transition-colors cursor-pointer"
+                    >
+                      تفريغ المنتجات للبدء من الصفر
+                    </button>
+                  )
                 )}
               </div>
             </div>

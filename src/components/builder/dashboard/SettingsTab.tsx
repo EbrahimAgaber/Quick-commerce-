@@ -43,8 +43,17 @@ import {
   KeyRound,
   Webhook,
   CheckCheck,
+  Mail,
+  Smartphone,
 } from 'lucide-react';
 import type { StorePolicy, StoreSettings, PromoCode } from '../../../types/store';
+import {
+  getPushStatus,
+  enableMerchantPushNotifications,
+  disableMerchantPushNotifications,
+  sendTestMerchantNotification,
+  type PushRegistrationStatus,
+} from '../../../services/pushRegistrationService';
 import { normalizeArabicDigits } from '../../../utils/digits';
 import { SAUDI_CITIES_GEO } from '../../../utils/seoManager';
 import { MerchantCaptainsDirectory } from '../../admin/MerchantCaptainsDirectory';
@@ -66,6 +75,7 @@ interface SettingsTabProps {
     neutralColor: string;
     fontClass?: string;
   };
+  storeId?: string;
   storeSlug: string;
   customSlugInput: string;
   setCustomSlugInput: (val: string) => void;
@@ -227,6 +237,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   editableSettings,
   setEditableSettings,
   brand,
+  storeId,
   storeSlug,
   customSlugInput,
   setCustomSlugInput,
@@ -288,6 +299,102 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [storeLocationPickerTarget, setStoreLocationPickerTarget] = useState<
     'warehouse' | 'pickup'
   >('warehouse');
+  const [pushStatus, setPushStatus] = useState<PushRegistrationStatus | null>(null);
+  const [pushActionLoading, setPushActionLoading] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [offPlatformTestLoading, setOffPlatformTestLoading] = useState(false);
+  const [offPlatformTestStatus, setOffPlatformTestStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (activeSection !== 'notifications') return;
+    let cancelled = false;
+    getPushStatus()
+      .then((status: PushRegistrationStatus) => {
+        if (!cancelled) setPushStatus(status);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection]);
+
+  const effectiveStoreId = storeId || storeSlug;
+
+  const handleToggleMerchantPush = async () => {
+    if (!effectiveStoreId) return;
+    setPushActionLoading(true);
+    setPushFeedback(null);
+    try {
+      if (pushStatus?.registered) {
+        const disabled = await disableMerchantPushNotifications(effectiveStoreId);
+        const refreshed = await getPushStatus();
+        setPushStatus(refreshed);
+        setPushFeedback(
+          disabled
+            ? { type: 'success', message: 'تم إيقاف إشعارات الدفع الفورية لهذا الجهاز.' }
+            : { type: 'error', message: 'تعذر إيقاف إشعارات هذا الجهاز. حاول مرة أخرى.' }
+        );
+      } else {
+        const nextStatus = await enableMerchantPushNotifications(effectiveStoreId);
+        setPushStatus(nextStatus);
+        if (nextStatus.registered) {
+          setPushFeedback({
+            type: 'success',
+            message: 'تم تفعيل إشعارات الطلبات الفورية لهذا الجهاز بنجاح! ستصلك التنبيهات حتى عند إغلاق المتجر.',
+          });
+        } else {
+          setPushFeedback({
+            type: 'error',
+            message:
+              nextStatus.error ||
+              (nextStatus.permission === 'denied'
+                ? 'تم حظر إذن الإشعارات في المتصفح/الجهاز. يرجى تفعيله من إعدادات المتصفح.'
+                : 'تعذر تفعيل إشعارات الدفع الفورية حالياً.'),
+          });
+        }
+      }
+    } catch (err: any) {
+      setPushFeedback({
+        type: 'error',
+        message: err?.message || 'حدث خطأ أثناء تحديث حالة الإشعارات.',
+      });
+    } finally {
+      setPushActionLoading(false);
+    }
+  };
+
+  const handleSendOffPlatformTest = async () => {
+    if (!effectiveStoreId) return;
+    setOffPlatformTestLoading(true);
+    setOffPlatformTestStatus(null);
+    try {
+      const res = await sendTestMerchantNotification(effectiveStoreId);
+      if (res.ok) {
+        setOffPlatformTestStatus({
+          type: 'success',
+          message: 'تم إرسال إشعار تجريبي عبر القنوات المفعّلة بنجاح! ⚡',
+        });
+      } else {
+        setOffPlatformTestStatus({
+          type: 'error',
+          message: res.error || 'تعذر إرسال الإشعار التجريبي. تأكد من تفعيل قناة واحدة على الأقل وحفظ الإعدادات.',
+        });
+      }
+    } catch (err: any) {
+      setOffPlatformTestStatus({
+        type: 'error',
+        message: err?.message || 'تعذر الاتصال بخدمة الإشعارات.',
+      });
+    } finally {
+      setOffPlatformTestLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (initialSection) {
@@ -630,7 +737,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       {/* Unified Top Section-Switcher Pill Bar (Desktop & Mobile) */}
-      <div className="sticky top-2 z-20 bg-white/95 backdrop-blur-md rounded-2xl border border-stone-200/90 p-2.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      <div className="sticky top-14 z-20 bg-white/95 backdrop-blur-md rounded-2xl border border-stone-200/90 p-2.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div
           role="tablist"
           aria-label="أقسام إعدادات المتجر"
@@ -2429,6 +2536,181 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {/* ============================================================== */}
             {activeSection === 'notifications' && (
               <div className="space-y-5 animate-in fade-in duration-150">
+                {/* Off-Platform Order Alerts (FCM Push + Email) */}
+                <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-4 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
+                    <div>
+                      <h3 className="text-base font-black text-stone-900 flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-[#2563EB]" />
+                        <span>إشعارات الطلبات خارج المنصة (Push & البريد)</span>
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        تصل إليك تنبيهات الطلبات الجديدة والمدفوعات فوراً حتى عند إغلاق المتصفح أو التطبيق
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={offPlatformTestLoading}
+                      onClick={handleSendOffPlatformTest}
+                      className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0 transition-colors"
+                    >
+                      {offPlatformTestLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      <span>{offPlatformTestLoading ? 'جاري الإرسال...' : 'إرسال إشعار تجريبي'}</span>
+                    </button>
+                  </div>
+
+                  {offPlatformTestStatus && (
+                    <div
+                      className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+                        offPlatformTestStatus.type === 'success'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-rose-50 text-rose-800 border border-rose-200'
+                      }`}
+                    >
+                      {offPlatformTestStatus.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      <span>{offPlatformTestStatus.message}</span>
+                    </div>
+                  )}
+
+                  {/* 1-Tap Push Opt-in / Disable */}
+                  <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-200/70 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-xl bg-blue-600 text-white shrink-0">
+                          <Bell className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-stone-900">
+                              إشعارات الدفع الفورية لهذا الجهاز (Push Notifications)
+                            </span>
+                            <StatusBadge
+                              tone={
+                                pushStatus?.registered
+                                  ? 'connected'
+                                  : pushStatus?.permission === 'denied' || pushStatus?.supported === false
+                                  ? 'disabled'
+                                  : 'incomplete'
+                              }
+                              label={
+                                pushStatus?.registered
+                                  ? 'مفعّل'
+                                  : pushStatus?.supported === false
+                                  ? 'غير مدعوم'
+                                  : pushStatus?.permission === 'denied'
+                                  ? 'محظور'
+                                  : 'غير مفعّل'
+                              }
+                            />
+                          </div>
+                          <span className="text-stone-600 text-[11px] block mt-0.5">
+                            استقبل رنيناً وتنبيهاً فورياً على شاشة القفل (Android / سطح المكتب) فور وصول أي طلب جديد
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={pushActionLoading || pushStatus?.supported === false}
+                        onClick={handleToggleMerchantPush}
+                        className={`self-end sm:self-auto px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0 transition-colors ${
+                          pushStatus?.registered
+                            ? 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50'
+                            : 'bg-[#2563EB] hover:bg-blue-700 text-white shadow-2xs'
+                        }`}
+                      >
+                        {pushActionLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Bell className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {pushActionLoading
+                            ? 'جاري التحديث...'
+                            : pushStatus?.registered
+                            ? 'إيقاف إشعارات الجهاز'
+                            : 'تفعيل الإشعارات الفورية'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {pushFeedback && (
+                      <div
+                        className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                          pushFeedback.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200'
+                        }`}
+                      >
+                        {pushFeedback.type === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <span>{pushFeedback.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Email Notification Toggle & Address */}
+                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
+                          <Mail className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <span className="font-bold text-stone-900 block">
+                            تنبيهات البريد الإلكتروني للطلبات الجديدة
+                          </span>
+                          <span className="text-stone-500 text-[11px]">
+                            نسخة فورية بتفاصيل الطلب والمنتجات إلى بريدك الإلكتروني كقناة احتياطية موثوقة
+                          </span>
+                        </div>
+                      </div>
+                      <div className="self-end sm:self-auto">
+                        <ToggleSwitch
+                          checked={editableSettings.enableEmailNotifications !== false}
+                          accent="emerald"
+                          onChange={(checked) =>
+                            setEditableSettings({
+                              ...editableSettings,
+                              enableEmailNotifications: checked,
+                            })
+                          }
+                          ariaLabel="تفعيل تنبيهات البريد الإلكتروني"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-stone-700 mb-1">
+                        البريد الإلكتروني لاستقبال إشعارات الطلبات
+                      </label>
+                      <input
+                        type="email"
+                        value={editableSettings.orderNotificationEmail || ''}
+                        onChange={(e) =>
+                          setEditableSettings({
+                            ...editableSettings,
+                            orderNotificationEmail: e.target.value.trim(),
+                          })
+                        }
+                        placeholder="orders@yourstore.com"
+                        className="w-full px-3.5 py-2.5 bg-white border border-stone-200 rounded-xl font-mono text-xs"
+                        dir="ltr"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* WhatsApp Background Bridge Card */}
                 {onOpenWhatsAppConnect && (
                   <div className="bg-white p-6 rounded-3xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

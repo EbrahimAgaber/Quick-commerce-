@@ -206,12 +206,17 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-stone-950/70 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-stone-950/70 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="order-detail-modal-title"
+    >
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
       <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden z-10 border border-stone-200 my-auto p-6 space-y-4 animate-in zoom-in-95">
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div>
-            <h3 className="text-base font-bold text-stone-900">
+            <h3 id="order-detail-modal-title" className="text-base font-bold text-stone-900">
               تفاصيل الطلب #{order.id}
             </h3>
             <p className="text-xs text-stone-500">
@@ -219,10 +224,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-100 text-stone-600 flex items-center justify-center cursor-pointer"
+            aria-label="إغلاق تفاصيل الطلب"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 

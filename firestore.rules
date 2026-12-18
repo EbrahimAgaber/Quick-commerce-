@@ -105,6 +105,23 @@ service cloud.firestore {
         allow read, write: if isStoreOwner(storeId);
       }
 
+      // Merchant Push Device Tokens (Admin SDK manages writes via /api/notifications/registerDevice; owner can read)
+      match /deviceTokens/{tokenHash} {
+        allow get, list: if isStoreOwner(storeId);
+        allow write: if false;
+      }
+
+      // Notification Delivery Audit Logs (Admin SDK writes; owner can read)
+      match /notificationLogs/{logId} {
+        allow get, list: if isStoreOwner(storeId);
+        allow write: if false;
+      }
+
+      // Transactional Notification Outbox Jobs (Admin SDK only)
+      match /notificationJobs/{jobId} {
+        allow read, write: if false;
+      }
+
       // Products Subcollection
       match /products/{productId} {
         allow get, list: if true;
@@ -125,7 +142,8 @@ service cloud.firestore {
                            'driverDeliveredAt', 'driverSettled', 'driverSettledAt',
                            'returnEligibleUntil', 'returnRequestedAt', 'returnReason',
                            'returnNotes', 'returnStatus', 'returnItems', 'returnedAt',
-                           'refundedAmount', 'refundReason', 'refundedAt', 'updatedAt'
+                           'refundedAmount', 'refundReason', 'refundedAt', 'updatedAt',
+                           'paidAt', 'paymentStatus', 'bankTransferVerifiedAt', 'acknowledgedAt'
                          ]));
         allow delete: if false;
       }

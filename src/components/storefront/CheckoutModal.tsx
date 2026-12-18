@@ -260,6 +260,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [showMoyasarModal, setShowMoyasarModal] = useState(false);
   const [pendingPaylinkOrder, setPendingPaylinkOrder] = useState<Order | null>(null);
   const [showPaylinkModal, setShowPaylinkModal] = useState(false);
+  const [cachedOnlineOrder, setCachedOnlineOrder] = useState<{ fingerprint: string; order: Order } | null>(null);
 
   // Saudi National Address (SPL) & Collapsible Advanced Location State
   const [splShortCode, setSplShortCode] = useState('');
@@ -695,6 +696,36 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return;
       }
 
+      const isOnlinePayment =
+        mappedPaymentMethod === 'card' ||
+        mappedPaymentMethod === 'apple_pay' ||
+        mappedPaymentMethod === 'stc_pay';
+
+      const checkoutFingerprint = JSON.stringify({
+        storeId: storeId || 'store_aurora_01',
+        items: items.map((i) => ({ id: i.product.id, v: i.selectedVariant || '', q: i.quantity })),
+        name: customerName.trim(),
+        phone: finalPhone,
+        city: finalCity,
+        address: finalAddress,
+        deliveryType,
+        paymentMethod: mappedPaymentMethod,
+        promoCode: appliedPromo?.code || '',
+        grandTotal,
+      });
+
+      // Reuse already-created pending online order on retry instead of creating duplicate unpaid orders
+      if (isOnlinePayment && cachedOnlineOrder && cachedOnlineOrder.fingerprint === checkoutFingerprint) {
+        if (activeOnlineProvider === 'moyasar') {
+          setPendingMoyasarOrder(cachedOnlineOrder.order);
+          setShowMoyasarModal(true);
+        } else {
+          setPendingPaylinkOrder(cachedOnlineOrder.order);
+          setShowPaylinkModal(true);
+        }
+        return;
+      }
+
       const serverRes = await StoreManager.submitOrderToServer({
         storeId: storeId || 'store_aurora_01',
         items: items.map((i) => ({
@@ -744,7 +775,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify(profileData));
       } catch {}
 
-      if (mappedPaymentMethod === 'card' || mappedPaymentMethod === 'apple_pay' || mappedPaymentMethod === 'stc_pay') {
+      if (isOnlinePayment) {
+        setCachedOnlineOrder({ fingerprint: checkoutFingerprint, order: normalizedOrder });
         if (activeOnlineProvider === 'moyasar') {
           setPendingMoyasarOrder(normalizedOrder);
           setShowMoyasarModal(true);
@@ -1194,7 +1226,36 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </label>
 
               <div className="space-y-2.5">
-                {availablePaymentMethods.map((method) => {
+                {availablePaymentMethods.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <span className="font-extrabold block">
+                          لا تتوفر وسيلة دفع متاحة لمدينتك حالياً
+                        </span>
+                        <p className="text-[11px] text-amber-800 leading-relaxed">
+                          يرجى التواصل مباشرة مع المتجر عبر الواتساب لتنسيق طريقة الدفع والشحن المناسبة لطلبك.
+                        </p>
+                      </div>
+                    </div>
+                    {settings.whatsappNumber?.trim() && (
+                      <a
+                        href={createWhatsAppUrl(
+                          settings.whatsappNumber,
+                          `السلام عليكم، أود إتمام طلبي من متجر ${settings.storeName} (المدينة: ${shopperCity}، الإجمالي: ${grandTotal} ${settings.currency}) ولا تظهر لي وسيلة دفع متاحة.`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>التواصل مع المتجر عبر الواتساب</span>
+                      </a>
+                    )}
+                  </div>
+                ) : (
+                availablePaymentMethods.map((method) => {
                   const isSelected = paymentMethod === method;
                   const isMethodCod = method.includes('استلام') || method.toLowerCase().includes('cod');
                   const isMethodBank =
@@ -1263,7 +1324,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       </div>
                     </label>
                   );
-                })}
+                })
+                )}
               </div>
 
               {/* If Bank Transfer is selected, show prominent Bank Name, Account Holder & copyable IBAN + Receipt Upload */}
@@ -1515,7 +1577,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </span>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {items.map((item, idx) => {
-                    const price = (item.product.salePrice && item.product.salePrice > 0) ? item.product.salePrice : item.product.price;
+                    const hasSale =
+                      typeof item.product.salePrice === 'number' &&
+                      item.product.salePrice > 0 &&
+                      item.product.salePrice < item.product.price;
+                    const price = hasSale ? item.product.salePrice! : item.product.price;
                     const lineTotal = Math.round(price * item.quantity * 100) / 100;
                     const unitLabel = getProductUnitLabel(item.product.unit, item.product.unitLabel);
                     return (
@@ -1733,11 +1799,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={closed}
+              disabled={closed || availablePaymentMethods.length === 0}
               onClick={() => {
                 setErrorMsg('');
                 if (closed) {
                   setErrorMsg(closedNotice);
+                  return;
+                }
+                if (availablePaymentMethods.length === 0) {
+                  setErrorMsg('لا تتوفر وسيلة دفع متاحة حالياً. يرجى التواصل مع المتجر عبر الواتساب.');
                   return;
                 }
                 if (isBankTransferSelected && !bankTransferReceiptDataUrl.trim()) {

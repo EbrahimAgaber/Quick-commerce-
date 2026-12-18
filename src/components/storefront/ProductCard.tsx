@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Product, StoreSettings, getProductUnitLabel } from '../../types/store';
-import { Plus, Check, Flame, Package, Eye, Star, Lock } from 'lucide-react';
-import { getOptimizedImageUrl } from '../../utils/imageOptimizer';
+import { Plus, Check, Flame, Eye, Star, Lock } from 'lucide-react';
+import { ProductImage } from '../common/ProductImage';
 
 interface ProductCardProps {
   product: Product;
@@ -20,12 +20,6 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
   isAddedJustNow,
   isStoreClosed = false,
 }) => {
-  const [imgError, setImgError] = useState(false);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [product.imageUrl]);
-
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
     accentColor: '#0077FF',
@@ -90,23 +84,18 @@ const ProductCardComponent: React.FC<ProductCardProps> = ({
     >
       {/* Product Image Frame */}
       <div className="relative aspect-square sm:aspect-4/3 w-full overflow-hidden bg-slate-100">
-        {!imgError && product.imageUrl ? (
-          <img
-            src={getOptimizedImageUrl(product.imageUrl, 400, 80)}
-            alt={product.name}
-            width={400}
-            height={400}
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 gap-1.5 p-3 text-center">
-            <Package className="w-7 h-7 sm:w-8 sm:h-8 opacity-55" />
-            <span className="text-[10px] sm:text-xs font-medium truncate max-w-full">{product.name}</span>
-          </div>
-        )}
+        <ProductImage
+          src={product.imageUrl}
+          alt={product.name}
+          category={product.category}
+          size="md"
+          width={400}
+          height={400}
+          accentColor={brand.accentColor}
+          primaryColor={brand.primaryColor}
+          className="w-full h-full"
+          imgClassName="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+        />
 
         {/* Top Start Badges (Discount & Low Stock) */}
         {(hasDiscount || isLowStock) && (

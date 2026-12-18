@@ -1,5 +1,10 @@
 import { getAdminFirestore, getAdminAuth } from './_firebaseAdmin';
 import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from './_security';
+import {
+  enqueueNotificationJob,
+  processNotificationJob,
+  scheduleNotificationDispatch,
+} from './_notificationEngine';
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
@@ -158,6 +163,11 @@ export default async function handler(req: any, res: any) {
       updatedAt: nowIso,
     };
 
+    // Stamp acknowledgedAt when a merchant takes action on the order
+    if (source !== 'shopper' && source !== 'driver' && !existingOrder.acknowledgedAt) {
+      orderUpdates.acknowledgedAt = nowIso;
+    }
+
     if (status) {
       orderUpdates.status = status;
     }
@@ -309,6 +319,27 @@ export default async function handler(req: any, res: any) {
       ...orderUpdates,
       id: cleanOrderId,
     };
+
+    // Notify merchant off-platform when a shopper submits a return request
+    if (source === 'shopper' && status === 'Return Requested') {
+      const storeSettings = storeSnap.data()?.settings || {};
+      await enqueueNotificationJob({
+        storeId: cleanStoreId,
+        orderId: cleanOrderId,
+        eventType: 'order.return_requested',
+        order: mergedOrder,
+        settings: storeSettings,
+      });
+      await scheduleNotificationDispatch(() =>
+        processNotificationJob({
+          storeId: cleanStoreId,
+          orderId: cleanOrderId,
+          eventType: 'order.return_requested',
+          order: mergedOrder,
+          settings: storeSettings,
+        })
+      );
+    }
 
     return res.status(200).json({
       success: true,

@@ -87,6 +87,13 @@ export interface ParsedStoreRoute {
   viewParam: string | null;
   driverOrderId: string | null;
   trackOrderId: string | null;
+  dashboardOrderId: string | null;
+  payCallback: boolean;
+  paylinkCallback: boolean;
+  paylinkCancel: boolean;
+  callbackOrderId: string | null;
+  paymentId: string | null;
+  transactionNo: string | null;
   customDomainHostname: string | null;
 }
 
@@ -119,7 +126,15 @@ export function parseStoreRouteFromLocation(loc: Location = window.location): Pa
     const productId = params.get('product')?.trim() || null;
     const viewParam = params.get('view')?.trim() || null;
     const driverOrderId = params.get('driver')?.trim() || null;
-    let trackOrderId = params.get('track')?.trim() || params.get('order')?.trim() || null;
+    const dashboardOrderId = params.get('orderId')?.trim() || null;
+    const payCallback = params.get('pay_callback') === '1' || params.get('pay_callback') === 'true';
+    const paylinkCallback = params.get('paylink_callback') === '1' || params.get('paylink_callback') === 'true';
+    const paylinkCancel = params.get('paylink_cancel') === '1' || params.get('paylink_cancel') === 'true';
+    const callbackOrderId = params.get('order')?.trim() || null;
+    const paymentId = params.get('id')?.trim() || null;
+    const transactionNo = params.get('transactionNo')?.trim() || null;
+    const isPaymentReturn = payCallback || paylinkCallback || paylinkCancel;
+    let trackOrderId = params.get('track')?.trim() || (!isPaymentReturn ? callbackOrderId : null);
 
     if (!trackOrderId && loc.hash && loc.hash.startsWith('#track-')) {
       trackOrderId = loc.hash.replace('#track-', '').trim() || null;
@@ -130,7 +145,21 @@ export function parseStoreRouteFromLocation(loc: Location = window.location): Pa
     const customDomainHostname = isCustom ? hostname.toLowerCase() : null;
 
     if (queryStore) {
-      return { storeSlug: queryStore, productId, viewParam, driverOrderId, trackOrderId, customDomainHostname };
+      return {
+        storeSlug: queryStore,
+        productId,
+        viewParam,
+        driverOrderId,
+        trackOrderId,
+        dashboardOrderId,
+        payCallback,
+        paylinkCallback,
+        paylinkCancel,
+        callbackOrderId,
+        paymentId,
+        transactionNo,
+        customDomainHostname,
+      };
     }
 
     // Check clean path `/s/:slug`
@@ -142,13 +171,48 @@ export function parseStoreRouteFromLocation(loc: Location = window.location): Pa
         viewParam,
         driverOrderId,
         trackOrderId,
+        dashboardOrderId,
+        payCallback,
+        paylinkCallback,
+        paylinkCancel,
+        callbackOrderId,
+        paymentId,
+        transactionNo,
         customDomainHostname,
       };
     }
 
-    return { storeSlug: null, productId, viewParam, driverOrderId, trackOrderId, customDomainHostname };
+    return {
+      storeSlug: null,
+      productId,
+      viewParam,
+      driverOrderId,
+      trackOrderId,
+      dashboardOrderId,
+      payCallback,
+      paylinkCallback,
+      paylinkCancel,
+      callbackOrderId,
+      paymentId,
+      transactionNo,
+      customDomainHostname,
+    };
   } catch {
-    return { storeSlug: null, productId: null, viewParam: null, driverOrderId: null, trackOrderId: null, customDomainHostname: null };
+    return {
+      storeSlug: null,
+      productId: null,
+      viewParam: null,
+      driverOrderId: null,
+      trackOrderId: null,
+      dashboardOrderId: null,
+      payCallback: false,
+      paylinkCallback: false,
+      paylinkCancel: false,
+      callbackOrderId: null,
+      paymentId: null,
+      transactionNo: null,
+      customDomainHostname: null,
+    };
   }
 }
 

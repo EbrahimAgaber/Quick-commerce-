@@ -20,6 +20,7 @@ import { injectBrandThemeStyles } from './utils/themeInjector';
 import { initializeMarketingPixels } from './utils/analytics';
 import { matchesSearch } from './utils/arabicSearch';
 import { parseStoreRouteFromLocation } from './utils/urlRouter';
+import { apiUrl } from './utils/apiUrl';
 import { injectStoreSEO, injectPlatformSEO } from './utils/seoManager';
 import { isPlatformSuperOwner } from './utils/security';
 
@@ -420,6 +421,15 @@ export default function App() {
   const [isNewStoreWizardOpen, setIsNewStoreWizardOpen] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const justAddedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (justAddedTimerRef.current) {
+        clearTimeout(justAddedTimerRef.current);
+      }
+    };
+  }, []);
   const [lastAddedItem, setLastAddedItem] = useState<{
     product: Product;
     quantity: number;
@@ -428,6 +438,31 @@ export default function App() {
   const [isCartToastOpen, setIsCartToastOpen] = useState(false);
   const [isMobileSearchExpanded, setIsMobileSearchExpanded] = useState(false);
   const [mobileActiveTab, setMobileActiveTab] = useState<'store' | 'search' | 'tracker' | 'cart' | 'dashboard'>('store');
+  const [pendingOrderIdToOpen, setPendingOrderIdToOpen] = useState<string | null>(() => initialRoute.dashboardOrderId);
+  const [paymentReturnNotice, setPaymentReturnNotice] = useState<{
+    type: 'verifying' | 'error';
+    message: string;
+    orderId?: string;
+  } | null>(null);
+
+  // Deep-link from Capacitor native push notification tap -> open exact order in merchant dashboard
+  useEffect(() => {
+    const handleCapacitorOpenOrder = (e: Event) => {
+      const detail = (e as CustomEvent<{ orderId?: string; storeId?: string }>).detail || {};
+      if (detail.storeId) {
+        const matched = StoreManager.getStoreById(detail.storeId) || StoreManager.getStoreBySlug(detail.storeId);
+        if (matched) {
+          handleSelectStore(matched.id);
+        }
+      }
+      setViewMode('dashboard');
+      if (detail.orderId) {
+        setPendingOrderIdToOpen(detail.orderId);
+      }
+    };
+    window.addEventListener('capacitor-open-order', handleCapacitorOpenOrder);
+    return () => window.removeEventListener('capacitor-open-order', handleCapacitorOpenOrder);
+  }, []);
 
   // Wire Capacitor Android hardware back button to dismiss active modals/drawers in LIFO order
   useEffect(() => {
@@ -518,15 +553,143 @@ export default function App() {
     const resolveStoreFromUrl = async () => {
       try {
         const route = parseStoreRouteFromLocation();
-        const { storeSlug, productId, trackOrderId, viewParam, driverOrderId, customDomainHostname } = route;
+        const {
+          storeSlug,
+          productId,
+          trackOrderId,
+          dashboardOrderId,
+          payCallback,
+          paylinkCallback,
+          paylinkCancel,
+          callbackOrderId,
+          paymentId,
+          transactionNo,
+          viewParam,
+          driverOrderId,
+          customDomainHostname,
+        } = route;
 
         setActiveDriverOrderId(driverOrderId);
+
+        if (dashboardOrderId) {
+          setPendingOrderIdToOpen(dashboardOrderId);
+        }
 
         if (trackOrderId) {
           setTrackerInitialId(trackOrderId);
           setIsTrackerOpen(true);
         } else {
           setIsTrackerOpen(false);
+        }
+
+        // Handle mobile 3DS / Paylink return callbacks cleanly
+        if (paylinkCancel || payCallback || paylinkCallback) {
+          const cleanReturnUrl = () => {
+            try {
+              const url = new URL(window.location.href);
+              ['pay_callback', 'paylink_callback', 'paylink_cancel', 'id', 'transactionNo', 'order', 'status', 'message'].forEach((k) =>
+                url.searchParams.delete(k)
+              );
+              window.history.replaceState({}, '', url.toString());
+            } catch {}
+          };
+
+          if (paylinkCancel) {
+            setPaymentReturnNotice({
+              type: 'error',
+              message: 'تم إلغاء عملية الدفع قبل إتمامها. يمكنك إعادة المحاولة من السلة أو متابعة الطلب.',
+              orderId: callbackOrderId || undefined,
+            });
+            cleanReturnUrl();
+          } else if (callbackOrderId) {
+            setPaymentReturnNotice({
+              type: 'verifying',
+              message: 'جاري التحقق من حالة الدفع الإلكتروني وتأكيد طلبك...',
+              orderId: callbackOrderId,
+            });
+            const resolvedStoreKey = storeSlug || activeStoreIdRef.current || 'store_aurora_01';
+            (async () => {
+              try {
+                let verifiedOrder: Order | null = null;
+                if (payCallback && paymentId) {
+                  const res = await fetch(apiUrl('/api/verifyPayment'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({
+                      storeId: resolvedStoreKey,
+                      orderId: callbackOrderId,
+                      paymentId,
+                    }),
+                  });
+                  const ct = res.headers.get('content-type') || '';
+                  if (res.ok && ct.includes('application/json')) {
+                    const data = await res.json();
+                    if (data.success && data.status === 'Paid') {
+                      const existing = await StoreManager.lookupOrderById(resolvedStoreKey, callbackOrderId);
+                      if (existing) {
+                        verifiedOrder = {
+                          ...existing,
+                          status: 'Paid',
+                          paymentStatus: 'paid',
+                          paymentId,
+                          paidAt: new Date().toISOString(),
+                        };
+                      }
+                    }
+                  }
+                } else if (paylinkCallback && transactionNo) {
+                  const res = await fetch(apiUrl('/api/verifyPaylinkPayment'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({
+                      storeId: resolvedStoreKey,
+                      orderId: callbackOrderId,
+                      transactionNo,
+                    }),
+                  });
+                  const ct = res.headers.get('content-type') || '';
+                  if (res.ok && ct.includes('application/json')) {
+                    const data = await res.json();
+                    if (data.success && data.status === 'Paid') {
+                      verifiedOrder = data.updatedOrder || (await StoreManager.lookupOrderById(resolvedStoreKey, callbackOrderId));
+                    }
+                  }
+                }
+
+                // Fallback: webhook may have already marked the order Paid in Firestore
+                if (!verifiedOrder) {
+                  const lookedUp = await StoreManager.lookupOrderById(resolvedStoreKey, callbackOrderId);
+                  if (lookedUp && (lookedUp.status === 'Paid' || lookedUp.paymentStatus === 'paid')) {
+                    verifiedOrder = lookedUp;
+                  }
+                }
+
+                if (verifiedOrder) {
+                  await StoreManager.updateOrderInStore(resolvedStoreKey, verifiedOrder);
+                  setCart([]);
+                  setAppliedPromo(null);
+                  setIsCheckoutOpen(false);
+                  setIsCartOpen(false);
+                  setPaymentReturnNotice(null);
+                  setCompletedOrder(verifiedOrder);
+                } else {
+                  setPaymentReturnNotice({
+                    type: 'error',
+                    message: 'لم يتم تأكيد الدفع بعد. يمكنك متابعة الطلب وإعادة محاولة الدفع من هنا.',
+                    orderId: callbackOrderId,
+                  });
+                }
+              } catch {
+                setPaymentReturnNotice({
+                  type: 'error',
+                  message: 'تعذر التحقق التلقائي من الدفع. يرجى فتح تتبع الطلب للتحقق أو إعادة المحاولة.',
+                  orderId: callbackOrderId,
+                });
+              } finally {
+                cleanReturnUrl();
+              }
+            })();
+          }
         }
 
         let targetSlugOrId = storeSlug;
@@ -790,7 +953,13 @@ export default function App() {
     const initialQty = product.minQuantity && product.minQuantity > 0 ? product.minQuantity : 1;
     handleAddToCart(product, defaultVariant, initialQty, false, true);
     setJustAddedId(product.id);
-    setTimeout(() => setJustAddedId(null), 1200);
+    if (justAddedTimerRef.current) {
+      clearTimeout(justAddedTimerRef.current);
+    }
+    justAddedTimerRef.current = setTimeout(() => {
+      setJustAddedId(null);
+      justAddedTimerRef.current = null;
+    }, 1200);
   };
 
   const handleUpdateQuantity = (index: number, newQty: number) => {
@@ -798,9 +967,12 @@ export default function App() {
       handleRemoveItem(index);
     } else {
       setCart((prev) => {
+        if (index < 0 || index >= prev.length) return prev;
+        const item = prev[index];
+        const maxStock = item.product.stockQuantity;
+        const clampedQty = maxStock !== undefined ? Math.min(maxStock, newQty) : newQty;
         const updated = [...prev];
-        const maxStock = updated[index].product.stockQuantity;
-        updated[index].quantity = maxStock !== undefined ? Math.min(maxStock, newQty) : newQty;
+        updated[index] = { ...item, quantity: clampedQty };
         return updated;
       });
     }
@@ -1191,21 +1363,71 @@ export default function App() {
         fontFamily: brand.fontFamily ? `'${brand.fontFamily}', sans-serif` : 'Cairo, sans-serif',
       }}
     >
-      {/* Google Maps Platform Quota Exceeded Sticky Notice Banner */}
+      {/* Google Maps Platform Quota Exceeded Sticky Notice Banner (Localized Arabic; dev link hidden from shoppers) */}
       {isGmpQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+        <div
+          role="status"
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+        >
           <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
+            تعذر تحميل الخريطة التفاعلية مؤقتاً — يمكنك إدخال عنوان التوصيل يدوياً بكل سهولة.
+            {isStoreOwner && (
+              <>
+                {' '}
+                <a
+                  href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold text-amber-950 hover:text-amber-800"
+                >
+                  (تحديث حصة Google Maps للمتجر)
+                </a>
+              </>
+            )}
           </span>
+        </div>
+      )}
+
+      {/* Mobile 3DS / Paylink Payment Return Verification Banner */}
+      {paymentReturnNotice && (
+        <div
+          role="status"
+          className={`border-b px-4 py-2.5 text-xs sm:text-sm sticky top-0 z-50 shadow-sm ${
+            paymentReturnNotice.type === 'verifying'
+              ? 'bg-blue-50 border-blue-200 text-blue-950'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
+          }`}
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              {paymentReturnNotice.type === 'verifying' && (
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+              )}
+              <span>{paymentReturnNotice.message}</span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {paymentReturnNotice.orderId && paymentReturnNotice.type === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackerInitialId(paymentReturnNotice.orderId || '');
+                    setIsTrackerOpen(true);
+                    setPaymentReturnNotice(null);
+                  }}
+                  className="text-xs font-extrabold underline text-amber-900 hover:text-amber-700 cursor-pointer"
+                >
+                  متابعة الطلب #{paymentReturnNotice.orderId}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPaymentReturnNotice(null)}
+                className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1314,6 +1536,8 @@ export default function App() {
                 currentUser={currentUser}
                 onOpenCaptainPortal={() => setIsCaptainPortalOpen(true)}
                 onOpenPlatformOwnerPortal={() => setIsPlatformOwnerPortalOpen(true)}
+                pendingOrderIdToOpen={pendingOrderIdToOpen}
+                onPendingOrderHandled={() => setPendingOrderIdToOpen(null)}
               />
             </Suspense>
           )}
@@ -1499,13 +1723,8 @@ export default function App() {
               } else if (tab === 'search') {
                 setViewMode('storefront');
                 setIsMobileSearchExpanded(true);
-                // Smooth scroll to catalog and focus search input on next tick
                 const el = document.getElementById('catalog-section');
                 el?.scrollIntoView({ behavior: 'smooth' });
-                setTimeout(() => {
-                  const searchInput = document.querySelector('input[type="text"][placeholder*="ابحث"]') as HTMLInputElement;
-                  searchInput?.focus();
-                }, 150);
               } else if (tab === 'tracker') {
                 setTrackerInitialId('');
                 setIsTrackerOpen(true);
@@ -1527,10 +1746,6 @@ export default function App() {
               setIsMobileSearchExpanded(true);
               const el = document.getElementById('catalog-section');
               el?.scrollIntoView({ behavior: 'smooth' });
-              setTimeout(() => {
-                const searchInput = document.querySelector('input[type="text"][placeholder*="ابحث"]') as HTMLInputElement;
-                searchInput?.focus();
-              }, 150);
             }}
             onOpenDashboard={() => setViewMode('dashboard')}
             isStoreOwner={isStoreOwner}
@@ -1586,6 +1801,7 @@ export default function App() {
             onClose={() => {
               setIsTrackerOpen(false);
               setTrackerInitialId('');
+              setMobileActiveTab('store');
             }}
             storeId={activeStore.id}
             orders={orders}
@@ -1648,7 +1864,7 @@ export default function App() {
             if (isStoreClosed) return;
             // Close ProductModal cleanly before opening CartDrawer to prevent overlapping z-50 overlays
             setSelectedProduct(null);
-            handleAddToCart(prod, variant, qty, true, false);
+            handleAddToCart(prod, variant, qty, false, false);
             setIsCartOpen(true);
           }}
           onBuyNow={(prod, variant, qty) => {
@@ -1665,7 +1881,10 @@ export default function App() {
       {/* 4. Cart Drawer */}
       <CartDrawer
         isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
+        onClose={() => {
+          setIsCartOpen(false);
+          setMobileActiveTab('store');
+        }}
         items={cart}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
@@ -1689,6 +1908,7 @@ export default function App() {
         <OrderSuccessModal
           order={completedOrder}
           settings={settings}
+          storeId={activeStore.id}
           onClose={() => setCompletedOrder(null)}
           onTrackOrder={handleOpenTrackerWithId}
         />
@@ -1719,8 +1939,9 @@ export default function App() {
       {/* 10. Floating Multi-Channel Order Notification Toast - Merchant Only */}
       {currentUser && !isShopperPreviewOnly && (
         <OrderNotificationToast
-          onSelectOrder={(_orderId) => {
+          onSelectOrder={(orderId) => {
             setViewMode('dashboard');
+            setPendingOrderIdToOpen(orderId);
           }}
         />
       )}

@@ -2,6 +2,11 @@ import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from 
 import { getAdminFirestore } from './_firebaseAdmin';
 import { PaylinkGateway } from './_paylinkService';
 import { releaseOrderStock } from './_stockManager';
+import {
+  enqueueNotificationJobInTransaction,
+  processNotificationJob,
+  scheduleNotificationDispatch,
+} from './_notificationEngine';
 
 /**
  * Reconciles a Paylink transaction by querying Paylink GET /api/getInvoice/{transactionNo}
@@ -206,6 +211,14 @@ export async function reconcilePaylinkPayment(options: {
         { merge: true }
       );
 
+      enqueueNotificationJobInTransaction(transaction, storeRef, {
+        storeId: realStoreId,
+        orderId,
+        eventType: 'order.paid',
+        order: { ...updatedOrder, id: orderId, storeId: realStoreId },
+        settings: storeSettings,
+      });
+
       return {
         success: true,
         status: 'Paid',
@@ -214,7 +227,8 @@ export async function reconcilePaylinkPayment(options: {
         paymentId: transactionNo,
         updatedOrder,
         receiptUrl: invoiceDetails.paymentReceipt?.receiptUrl,
-      };
+        _notifyPaidOrder: { ...updatedOrder, id: orderId, storeId: realStoreId },
+      } as any;
     }
 
     if (orderStatusStr === 'declined' || orderStatusStr === 'canceled') {
@@ -266,6 +280,21 @@ export async function reconcilePaylinkPayment(options: {
   if ((txResult as any)?.shouldReleaseStock) {
     releaseOrderStock(realStoreId, orderId, `paylink_${(invoiceDetails.orderStatus || 'failed').toLowerCase()}`).catch(
       (stockErr) => console.warn('Paylink stock release warning:', stockErr)
+    );
+  }
+
+  // Dispatch merchant off-platform notification on Paid transition
+  if ((txResult as any)?._notifyPaidOrder) {
+    const paidOrder = (txResult as any)._notifyPaidOrder;
+    delete (txResult as any)._notifyPaidOrder;
+    await scheduleNotificationDispatch(() =>
+      processNotificationJob({
+        storeId: realStoreId,
+        orderId,
+        eventType: 'order.paid',
+        order: paidOrder,
+        settings: storeSettings,
+      })
     );
   }
 

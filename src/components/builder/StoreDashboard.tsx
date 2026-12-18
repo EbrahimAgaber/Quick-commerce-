@@ -117,6 +117,8 @@ interface StoreDashboardProps {
   currentUser?: MerchantUser | null;
   onOpenCaptainPortal?: () => void;
   onOpenPlatformOwnerPortal?: () => void;
+  pendingOrderIdToOpen?: string | null;
+  onPendingOrderHandled?: () => void;
 }
 
 export const StoreDashboard: React.FC<StoreDashboardProps> = ({
@@ -137,6 +139,8 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   currentUser,
   onOpenCaptainPortal,
   onOpenPlatformOwnerPortal,
+  pendingOrderIdToOpen,
+  onPendingOrderHandled,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'settings'>('overview');
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('store');
@@ -161,14 +165,55 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   // Editable Settings & Policies State (prevents per-keystroke Firestore writes)
   const [editableSettings, setEditableSettings] = useState<StoreSettings>({ ...settings });
   const [editablePolicies, setEditablePolicies] = useState<StorePolicy[]>([...policies]);
+  const lastBoundStoreIdRef = useRef<string | undefined>(storeId);
+  const lastCommittedSettingsJsonRef = useRef<string>('');
+  const lastCommittedPoliciesJsonRef = useRef<string>('');
+
+  // Keep refs initialized on first render
+  if (!lastCommittedSettingsJsonRef.current) {
+    try {
+      lastCommittedSettingsJsonRef.current = JSON.stringify(settings);
+      lastCommittedPoliciesJsonRef.current = JSON.stringify(policies);
+    } catch {}
+  }
 
   useEffect(() => {
-    setEditableSettings({ ...settings });
-  }, [settings]);
+    const storeChanged = lastBoundStoreIdRef.current !== storeId;
+    if (storeChanged) {
+      lastBoundStoreIdRef.current = storeId;
+      setEditableSettings({ ...settings });
+      setEditablePolicies([...policies]);
+      try {
+        lastCommittedSettingsJsonRef.current = JSON.stringify(settings);
+        lastCommittedPoliciesJsonRef.current = JSON.stringify(policies);
+      } catch {}
+      return;
+    }
+
+    // Only sync incoming background settings updates when the merchant has NO unsaved edits
+    try {
+      const currentEditableJson = JSON.stringify(editableSettings);
+      const isSettingsDirty = currentEditableJson !== lastCommittedSettingsJsonRef.current;
+      const incomingSettingsJson = JSON.stringify(settings);
+      if (!isSettingsDirty && incomingSettingsJson !== currentEditableJson) {
+        setEditableSettings({ ...settings });
+      }
+      lastCommittedSettingsJsonRef.current = incomingSettingsJson;
+    } catch {}
+  }, [settings, storeId]);
 
   useEffect(() => {
-    setEditablePolicies([...policies]);
-  }, [policies]);
+    // Only sync incoming background policies updates when the merchant has NO unsaved policy edits
+    try {
+      const currentEditableJson = JSON.stringify(editablePolicies);
+      const isPoliciesDirty = currentEditableJson !== lastCommittedPoliciesJsonRef.current;
+      const incomingPoliciesJson = JSON.stringify(policies);
+      if (!isPoliciesDirty && incomingPoliciesJson !== currentEditableJson) {
+        setEditablePolicies([...policies]);
+      }
+      lastCommittedPoliciesJsonRef.current = incomingPoliciesJson;
+    } catch {}
+  }, [policies, storeId]);
 
   // Order Detail Modal & Local Tracking Notes
   const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(null);
@@ -201,7 +246,6 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     };
   }, [isToolsMenuOpen]);
   const [isRefunding, setIsRefunding] = useState(false);
-  const [newOrderBanner, setNewOrderBanner] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     message: string;
@@ -302,21 +346,83 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     }
   };
 
-  // In-dashboard banner when new orders arrive (audio chime is raised once by NotificationHub.alertMerchantLocally)
-  const prevOrdersCountRef = useRef<number>(orders.length);
-  useEffect(() => {
-    if (orders.length > prevOrdersCountRef.current) {
-      const latest = orders[0];
-      setNewOrderBanner(`وصل طلب جديد #${latest?.id || ''} بقيمة ${latest?.grandTotal || 0} ${editableSettings.currency}`);
-      setTimeout(() => setNewOrderBanner(null), 6000);
-    }
-    prevOrdersCountRef.current = orders.length;
-  }, [orders.length, editableSettings.currency]);
-
   // Product Management Modal State
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [uploadingStoreLogo, setUploadingStoreLogo] = useState(false);
+
+  // LIFO Escape & Capacitor Android hardware back button handler for all 9 dashboard modals/dialogs
+  useEffect(() => {
+    const dismissTopModal = (): boolean => {
+      if (confirmDialog) {
+        setConfirmDialog(null);
+        return true;
+      }
+      if (driverPromptOrder) {
+        setDriverPromptOrder(null);
+        return true;
+      }
+      if (isWhatsAppConnectOpen) {
+        setIsWhatsAppConnectOpen(false);
+        return true;
+      }
+      if (isProductModalOpen) {
+        setIsProductModalOpen(false);
+        setEditingProduct(null);
+        return true;
+      }
+      if (showCsvImportModal) {
+        setShowCsvImportModal(false);
+        return true;
+      }
+      if (isBackupRestoreModalOpen) {
+        setIsBackupRestoreModalOpen(false);
+        return true;
+      }
+      if (isSettlementOpen) {
+        setIsSettlementOpen(false);
+        return true;
+      }
+      if (invoiceOrder) {
+        setInvoiceOrder(null);
+        return true;
+      }
+      if (selectedOrderDetail) {
+        setSelectedOrderDetail(null);
+        return true;
+      }
+      return false;
+    };
+
+    const handleCapacitorBack = (e: Event) => {
+      if (dismissTopModal()) {
+        e.preventDefault();
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dismissTopModal();
+      }
+    };
+
+    window.addEventListener('capacitor-back-button', handleCapacitorBack);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('capacitor-back-button', handleCapacitorBack);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    confirmDialog,
+    driverPromptOrder,
+    isWhatsAppConnectOpen,
+    isProductModalOpen,
+    showCsvImportModal,
+    isBackupRestoreModalOpen,
+    isSettlementOpen,
+    invoiceOrder,
+    selectedOrderDetail,
+  ]);
 
   const brand = settings.brandTheme || {
     primaryColor: '#0F172A',
@@ -467,6 +573,18 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     return Array.from(map.values());
   }, [orders]);
 
+  // Deep-link / Toast click: switch to Orders tab and open OrderDetailModal for pendingOrderIdToOpen
+  useEffect(() => {
+    if (!pendingOrderIdToOpen) return;
+    const cleanTarget = String(pendingOrderIdToOpen).trim().toUpperCase();
+    const match = dedupedOrders.find((o) => String(o.id).trim().toUpperCase() === cleanTarget);
+    if (match) {
+      setActiveTab('overview');
+      setSelectedOrderDetail(match);
+      onPendingOrderHandled?.();
+    }
+  }, [pendingOrderIdToOpen, dedupedOrders, onPendingOrderHandled]);
+
   // Accurate Metrics (Excludes Cancelled, Returned, and Refunded orders from Revenue)
   const validOrders = useMemo(
     () =>
@@ -488,7 +606,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   const deliveredOrders = useMemo(() => dedupedOrders.filter((o) => o.status === 'Delivered').length, [dedupedOrders]);
   const inStockProducts = useMemo(() => products.filter((p) => p.inStock).length, [products]);
 
-  const handleOrderStatusChange = (orderId: string, newStatus: OrderStatus, restockOnReturn?: boolean) => {
+  const applyOrderStatusChange = (orderId: string, newStatus: OrderStatus, restockOnReturn?: boolean) => {
     const nowIso = new Date().toISOString();
     const updated = orders.map((o) => {
       if (o.id !== orderId) return o;
@@ -552,6 +670,59 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         : '📦 تم تحديث حالة الطلب بنجاح'
     );
     setTimeout(() => setSyncMessage(null), 2500);
+  };
+
+  const handleOrderStatusChange = (orderId: string, newStatus: OrderStatus, restockOnReturn?: boolean) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+
+    if (newStatus === 'Cancelled') {
+      setConfirmDialog({
+        title: `تأكيد إلغاء الطلب #${orderId}`,
+        message: 'هل أنت متأكد من إلغاء هذا الطلب؟ لن يُحتسب ضمن صافي المبيعات.',
+        confirmLabel: 'تأكيد الإلغاء',
+        destructive: true,
+        onConfirm: () => applyOrderStatusChange(orderId, 'Cancelled'),
+      });
+      return;
+    }
+
+    if (newStatus === 'Refunded' || newStatus === 'Partially Refunded') {
+      const isElectronic = Boolean(
+        targetOrder &&
+          (['card', 'apple_pay', 'stc_pay', 'moyasar', 'paylink'].includes(
+            (targetOrder.paymentMethod || '').toLowerCase()
+          ) ||
+            (targetOrder.paymentMethod || '').toLowerCase().includes('paylink') ||
+            (targetOrder.paymentMethod || '').toLowerCase().includes('moyasar') ||
+            targetOrder.paylinkTransactionNo ||
+            targetOrder.paymentId)
+      );
+      if (targetOrder && isElectronic && newStatus === 'Refunded') {
+        handleRefundOrder(targetOrder);
+        return;
+      }
+      setConfirmDialog({
+        title: `تأكيد استرداد الطلب #${orderId}`,
+        message: 'هل أنت متأكد من تحديث حالة الطلب إلى مسترد؟',
+        confirmLabel: 'تأكيد الاسترداد',
+        destructive: true,
+        onConfirm: () => applyOrderStatusChange(orderId, newStatus),
+      });
+      return;
+    }
+
+    if (newStatus === 'Returned' && restockOnReturn === undefined) {
+      setConfirmDialog({
+        title: `تأكيد إرجاع الطلب #${orderId}`,
+        message: 'هل تريد تأكيد إرجاع الطلب وإعادة كميات المنتجات إلى المخزون تلقائياً؟',
+        confirmLabel: 'تأكيد الإرجاع وإعادة للمخزون',
+        destructive: true,
+        onConfirm: () => applyOrderStatusChange(orderId, 'Returned', true),
+      });
+      return;
+    }
+
+    applyOrderStatusChange(orderId, newStatus, restockOnReturn);
   };
 
   const handleCommitTrackingNote = (orderId: string) => {
@@ -903,7 +1074,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       setEditablePolicies([...restoredStore.policies]);
       onUpdatePolicies(restoredStore.policies);
     }
-    setSyncMessage('🎉 تم استعادة النسخة الاحتياطية وحفظها محلياً على السيرفر بنجاح!');
+    setSyncMessage('🎉 تم استعادة النسخة الاحتياطية ومزامنتها مع متجرك بنجاح!');
     setTimeout(() => setSyncMessage(null), 3500);
   };
 
@@ -947,11 +1118,13 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
 
   const hasUnsavedSettingsChanges = useMemo(() => {
     try {
-      return JSON.stringify(editableSettings) !== JSON.stringify(settings);
+      const settingsChanged = JSON.stringify(editableSettings) !== JSON.stringify(settings);
+      const policiesChanged = JSON.stringify(editablePolicies) !== JSON.stringify(policies);
+      return settingsChanged || policiesChanged;
     } catch {
       return false;
     }
-  }, [editableSettings, settings]);
+  }, [editableSettings, settings, editablePolicies, policies]);
 
   const handleSaveSettingsForm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -967,21 +1140,35 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         iban: cleanedIban,
       },
     };
+    try {
+      lastCommittedSettingsJsonRef.current = JSON.stringify(normalizedSettings);
+    } catch {}
     setEditableSettings(normalizedSettings);
     onUpdateSettings(normalizedSettings);
-    setSyncMessage('✅ تم حفظ إعدادات المتجر والشحن والدفع بنجاح!');
+
+    try {
+      const policiesChanged = JSON.stringify(editablePolicies) !== JSON.stringify(policies);
+      if (policiesChanged) {
+        lastCommittedPoliciesJsonRef.current = JSON.stringify(editablePolicies);
+        onUpdatePolicies(editablePolicies);
+      }
+    } catch {}
+
+    setSyncMessage('✅ تم حفظ إعدادات المتجر والسياسات ومزامنتها بنجاح!');
     setTimeout(() => setSyncMessage(null), 3000);
   };
 
   const handleToggleStoreClosed = () => {
     const nextClosed = !Boolean(settings.isStoreClosed);
-    const nextSettings: StoreSettings = {
-      ...editableSettings,
+    const committedNext: StoreSettings = {
       ...settings,
       isStoreClosed: nextClosed,
     };
-    setEditableSettings(nextSettings);
-    onUpdateSettings(nextSettings);
+    setEditableSettings((prev) => ({
+      ...prev,
+      isStoreClosed: nextClosed,
+    }));
+    onUpdateSettings(committedNext);
     setSyncMessage(
       nextClosed
         ? '⏸️ تم إغلاق المتجر مؤقتاً — تم إيقاف استقبال الطلبات الجديدة.'
@@ -991,6 +1178,9 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   };
 
   const handleSavePolicies = () => {
+    try {
+      lastCommittedPoliciesJsonRef.current = JSON.stringify(editablePolicies);
+    } catch {}
     onUpdatePolicies(editablePolicies);
     setSyncMessage('✅ تم حفظ سياسات المتجر والضمان بنجاح!');
     setTimeout(() => setSyncMessage(null), 3000);
@@ -1000,17 +1190,13 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8 animate-in fade-in duration-200">
       {/* Toast Alert */}
       {syncMessage && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[#0F172A] text-white text-xs sm:text-sm font-bold py-2.5 px-5 rounded-2xl shadow-xl flex items-center gap-2 animate-in zoom-in-95">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[#0F172A] text-white text-xs sm:text-sm font-bold py-2.5 px-5 rounded-2xl shadow-xl flex items-center gap-2 animate-in zoom-in-95"
+        >
           <Sparkles className="w-4 h-4 text-[#86EFAC]" />
           <span>{syncMessage}</span>
-        </div>
-      )}
-
-      {/* Real-time New Order Banner */}
-      {newOrderBanner && (
-        <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white text-xs sm:text-sm font-bold py-3 px-6 rounded-2xl shadow-2xl flex items-center gap-3 animate-bounce">
-          <Bell className="w-4 h-4 text-emerald-100" />
-          <span>{newOrderBanner}</span>
         </div>
       )}
 
@@ -1307,7 +1493,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             <Package className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-lg sm:text-2xl font-black font-mono" style={{ color: brand.primaryColor }}>
-            {orders.length}
+            {dedupedOrders.length}
           </div>
           <span className="text-[10px] text-emerald-600 font-bold">{deliveredOrders} طلب مكتمل</span>
         </div>
@@ -1350,7 +1536,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           }}
         >
           <TrendingUp className="w-4 h-4" />
-          <span>إدارة الطلبات ({orders.length})</span>
+          <span>إدارة الطلبات ({dedupedOrders.length})</span>
         </button>
 
         <button
@@ -1446,6 +1632,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           editableSettings={editableSettings}
           setEditableSettings={setEditableSettings}
           brand={brand}
+          storeId={storeId}
           storeSlug={storeSlug}
           customSlugInput={customSlugInput}
           setCustomSlugInput={setCustomSlugInput}
@@ -1566,7 +1753,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             );
             onUpdateProducts(updated);
             setEditingProduct(null);
-            setSyncMessage('✨ تم تحديث بيانات المنتج وحفظها على السيرفر المحلي بنجاح!');
+            setSyncMessage('✨ تم تحديث بيانات المنتج ومزامنتها مع متجرك بنجاح!');
           } else {
             const uniqueId = generateUniqueProductId(products);
             const { id: _ignoredId, ...cleanProductData } = productData;
@@ -1578,7 +1765,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             );
             onUpdateProducts([...products, newP]);
             setEditingProduct(null);
-            setSyncMessage('🎉 تم إضافة المنتج الجديد للمتجر وحفظه على السيرفر المحلي بنجاح!');
+            setSyncMessage('🎉 تم إضافة المنتج الجديد لمتجرك ومزامنته بنجاح!');
           }
           setTimeout(() => setSyncMessage(null), 3000);
         }}

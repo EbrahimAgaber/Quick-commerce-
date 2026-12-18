@@ -19,13 +19,23 @@ function formatIbanDisplay(iban: string): string {
 interface OrderSuccessModalProps {
   order: Order | null;
   settings: StoreSettings;
+  storeId?: string;
   onClose: () => void;
   onTrackOrder: (orderId: string) => void;
+}
+
+export interface RecentShopperOrder {
+  id: string;
+  total: number;
+  createdAt: string;
+  deliveryPin?: string;
+  deliveryType?: 'delivery' | 'pickup';
 }
 
 export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   order,
   settings,
+  storeId,
   onClose,
   onTrackOrder,
 }) => {
@@ -46,6 +56,27 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  // Auto-save recent order metadata per store so shoppers can always find their order ID & PIN later
+  useEffect(() => {
+    if (!order || typeof window === 'undefined') return;
+    const resolvedStoreKey = storeId || order.storeId || order.storeSlug || settings.storeSlug || 'default';
+    const storageKey = `storelink_recent_orders_${resolvedStoreKey}`;
+    try {
+      const existingRaw = localStorage.getItem(storageKey);
+      const parsed: RecentShopperOrder[] = existingRaw ? JSON.parse(existingRaw) : [];
+      const list = Array.isArray(parsed) ? parsed : [];
+      const entry: RecentShopperOrder = {
+        id: order.id,
+        total: order.grandTotal,
+        createdAt: order.timestamp || new Date().toISOString(),
+        deliveryPin: getOrderDeliveryPin(order),
+        deliveryType: order.deliveryType || 'delivery',
+      };
+      const next = [entry, ...list.filter((item) => item && item.id !== order.id)].slice(0, 10);
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {}
+  }, [order, storeId, settings.storeSlug]);
 
   if (!order) return null;
 
@@ -120,14 +151,14 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
           <p className="text-xs text-stone-500 mt-1">
             {order.paymentStatus === 'pending_receipt_review'
               ? 'تم استلام طلبك وإيصال التحويل البنكي بنجاح، وحالة الدفع قيد المراجعة حتى يقوم التاجر بالتحقق من الإيصال واعتماده.'
-              : 'تم إشعار المتجر تلقائياً بطلبك وتسجيله بنجاح وجارٍ مراجعته وتجهيزه.'}
+              : 'تم تسجيل طلبك وإرسال إشعار للنظام، ويمكنك تأكيده فوراً عبر الواتساب لتسريع التجهيز.'}
           </p>
           <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold">
             <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
             <span>
               {order.paymentStatus === 'pending_receipt_review'
-                ? 'تم إرسال إشعار الطلب ومرفق الإيصال للتاجر للمراجعة واعتماد الدفع 🧾⏳'
-                : 'تم إشعار صاحب المتجر مباشرة بدون الحاجة لإرسال أي رسالة'}
+                ? 'تم تسجيل الطلب ومرفق الإيصال للمراجعة واعتماد الدفع 🧾⏳'
+                : 'تم توثيق الطلب بنجاح — يمكنك إرسال نسخة فورية عبر واتساب أدناه'}
             </span>
           </div>
         </div>
@@ -227,17 +258,23 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
           </div>
         )}
 
-        {/* Delivery Confirmation PIN Card */}
+        {/* Delivery / Pickup Confirmation PIN Card */}
         <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200/90 text-center space-y-1.5 shadow-sm">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100/80 text-amber-900 text-[11px] font-bold">
             <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
-            <span>كود تأكيد التسليم للمندوب</span>
+            <span>
+              {order.deliveryType === 'pickup'
+                ? 'كود الاستلام من الفرع'
+                : 'كود تأكيد التسليم للمندوب'}
+            </span>
           </div>
           <div className="text-3xl font-black font-mono tracking-widest text-amber-700 py-0.5 select-all">
             {getOrderDeliveryPin(order)}
           </div>
           <p className="text-[11px] text-amber-800 leading-relaxed">
-            زوّد مندوب التوصيل بهذا الكود السري عند وصول الشحنة ليتمكن من تأكيد تسليمها بنجاح 📦
+            {order.deliveryType === 'pickup'
+              ? 'أبرز هذا الكود لموظف الفرع عند حضورك لاستلام طلبك بنجاح 🏪'
+              : 'زوّد مندوب التوصيل بهذا الكود السري عند وصول الشحنة ليتمكن من تأكيد تسليمها بنجاح 📦'}
           </p>
         </div>
 

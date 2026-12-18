@@ -86,6 +86,41 @@ export async function initCapacitorApp(): Promise<void> {
     }
   }
 
+  // Configure native Push Notifications channel & deep-link tap listener
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+
+    if (platform === 'android') {
+      await PushNotifications.createChannel({
+        id: 'new_orders_high',
+        name: 'تنبيهات الطلبات الجديدة',
+        description: 'إشعارات فورية بصوت مميز عند وصول طلب جديد للمتجر',
+        importance: 5,
+        visibility: 1,
+        sound: 'order_chime',
+        vibration: true,
+        lights: true,
+      }).catch((channelErr) => {
+        console.warn('[Capacitor] Notification channel setup skipped:', channelErr);
+      });
+    }
+
+    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+      const data = action?.notification?.data || {};
+      const orderId = typeof data.orderId === 'string' ? data.orderId : '';
+      const storeId = typeof data.storeId === 'string' ? data.storeId : '';
+      if (orderId && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('capacitor-open-order', {
+            detail: { orderId, storeId },
+          })
+        );
+      }
+    });
+  } catch (err) {
+    console.warn('[Capacitor] PushNotifications init skipped:', err);
+  }
+
   // Hide SplashScreen once the web app has initialized
   try {
     await SplashScreen.hide();

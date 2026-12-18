@@ -79,6 +79,31 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   const isOrderPaid = (ord: Order) =>
     ord.status === 'Paid' || ord.paymentStatus === 'paid' || Boolean(ord.paidAt);
 
+  const getStatusLabel = (status: OrderStatus): string => {
+    const labels: Record<OrderStatus, string> = {
+      'Pending Payment': 'بانتظار الدفع',
+      Received: 'تم الاستلام',
+      Paid: 'مدفوع',
+      'In Progress': 'قيد التجهيز',
+      'Out for Delivery': 'جاري التوصيل',
+      Delivered: 'تم التوصيل',
+      'Return Requested': 'طلب استرجاع',
+      Returned: 'تم الإرجاع',
+      'Partially Refunded': 'استرداد جزئي',
+      Refunded: 'مسترد بالكامل',
+      'Payment Failed': 'فشل الدفع',
+      Cancelled: 'ملغي',
+    };
+    return labels[status] || status;
+  };
+
+  const SAFE_OPERATIONAL_STATUSES: OrderStatus[] = [
+    'Received',
+    'In Progress',
+    'Out for Delivery',
+    'Delivered',
+  ];
+
   const getStatusSelectClass = (status: OrderStatus): string => {
     if (status === 'Delivered' || status === 'Paid') return 'bg-emerald-50 text-emerald-800 border-emerald-300';
     if (status === 'Pending Payment' || status === 'Return Requested' || status === 'In Progress') {
@@ -462,18 +487,15 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                     aria-label={`تغيير حالة الطلب ${ord.id}`}
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
                   >
-                    <option value="Pending Payment">بانتظار الدفع</option>
+                    {!SAFE_OPERATIONAL_STATUSES.includes(ord.status) && (
+                      <option value={ord.status} disabled>
+                        {getStatusLabel(ord.status)}
+                      </option>
+                    )}
                     <option value="Received">تم الاستلام</option>
-                    <option value="Paid">مدفوع</option>
                     <option value="In Progress">قيد التجهيز</option>
                     <option value="Out for Delivery">جاري التوصيل</option>
                     <option value="Delivered">تم التوصيل</option>
-                    <option value="Return Requested">طلب استرجاع</option>
-                    <option value="Returned">تم الإرجاع</option>
-                    <option value="Partially Refunded">استرداد جزئي</option>
-                    <option value="Refunded">مسترد بالكامل</option>
-                    <option value="Payment Failed">فشل الدفع</option>
-                    <option value="Cancelled">ملغي</option>
                   </select>
                 </div>
 
@@ -745,18 +767,15 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                           aria-label={`حالة الطلب ${ord.id}`}
                           className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border focus:outline-none cursor-pointer ${getStatusSelectClass(ord.status)}`}
                         >
-                          <option value="Pending Payment">بانتظار الدفع</option>
+                          {!SAFE_OPERATIONAL_STATUSES.includes(ord.status) && (
+                            <option value={ord.status} disabled>
+                              {getStatusLabel(ord.status)}
+                            </option>
+                          )}
                           <option value="Received">تم الاستلام</option>
-                          <option value="Paid">مدفوع</option>
                           <option value="In Progress">قيد التجهيز</option>
                           <option value="Out for Delivery">جاري التوصيل</option>
                           <option value="Delivered">تم التوصيل</option>
-                          <option value="Return Requested">طلب استرجاع</option>
-                          <option value="Returned">تم الإرجاع</option>
-                          <option value="Partially Refunded">استرداد جزئي</option>
-                          <option value="Refunded">مسترد بالكامل</option>
-                          <option value="Payment Failed">فشل الدفع</option>
-                          <option value="Cancelled">ملغي</option>
                         </select>
                         {(() => {
                           const nextAction = getNextStatusAction(ord);

@@ -1,5 +1,10 @@
 import { getAdminFirestore } from './_firebaseAdmin';
 import { releaseOrderStock } from './_stockManager';
+import {
+  enqueueNotificationJobInTransaction,
+  processNotificationJob,
+  scheduleNotificationDispatch,
+} from './_notificationEngine';
 
 export interface ReconcilePaymentOptions {
   storeId: string;
@@ -296,13 +301,29 @@ export async function reconcileMoyasarPayment(options: {
           { merge: true }
         );
 
+        const mergedPaidOrder = {
+          ...orderData,
+          ...updatePayload,
+          id: orderId,
+          storeId: realStoreId,
+        };
+
+        enqueueNotificationJobInTransaction(transaction, storeRef, {
+          storeId: realStoreId,
+          orderId,
+          eventType: 'order.paid',
+          order: mergedPaidOrder,
+          settings: (storeSnap.data() || {}).settings || {},
+        });
+
         return {
           success: true,
           status: 'Paid',
           orderId,
           grandTotal: orderData.grandTotal,
           paymentId,
-        };
+          _notifyPaidOrder: mergedPaidOrder,
+        } as any;
       }
 
       // 3. Failed or voided states
@@ -384,6 +405,21 @@ export async function reconcileMoyasarPayment(options: {
         console.warn('Stock release after payment failure warning:', err);
       });
       delete (txResult as any)._shouldReleaseStock;
+    }
+
+    // Dispatch merchant off-platform notification on Paid transition
+    if ((txResult as any)?._notifyPaidOrder) {
+      const paidOrder = (txResult as any)._notifyPaidOrder;
+      delete (txResult as any)._notifyPaidOrder;
+      await scheduleNotificationDispatch(() =>
+        processNotificationJob({
+          storeId: realStoreId,
+          orderId,
+          eventType: 'order.paid',
+          order: paidOrder,
+          settings: (storeSnap.data() || {}).settings || {},
+        })
+      );
     }
 
     return txResult;

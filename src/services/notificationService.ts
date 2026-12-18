@@ -255,66 +255,12 @@ export class NotificationHub {
     // They are intentionally NOT fired by default here because this method runs on the shopper's
     // browser during checkout. The merchant's device raises them via `alertMerchantLocally`
     // from the real-time Firestore orders listener (see App.tsx / subscribeToStoreOrders).
+    //
+    // Off-platform merchant channels (FCM Push, Transactional Email via Resend, Telegram Bot,
+    // and HMAC-SHA256 Signed Webhooks) are dispatched strictly server-side by `api/_notificationEngine.ts`
+    // to keep merchant secrets private and guarantee delivery when the merchant is offline.
 
-    // 4. Direct Telegram Bot Dispatch (if token and chat ID are configured)
-    if (settings.telegramBotToken?.trim() && settings.telegramChatId?.trim()) {
-      try {
-        const text = buildTelegramMessage(order, settings);
-        const res = await fetch(
-          `https://api.telegram.org/bot${settings.telegramBotToken.trim()}/sendMessage`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: settings.telegramChatId.trim(),
-              text,
-              parse_mode: 'Markdown',
-            }),
-          }
-        );
-        report.telegramSent = res.ok;
-      } catch (err: any) {
-        report.errors.push(`Telegram dispatch error: ${err?.message || err}`);
-      }
-    }
-
-    // 5. Merchant Webhook Dispatch (Discord, Telegram webhook, or Custom URL)
-    if (settings.notificationWebhookUrl?.trim()) {
-      const webhookUrl = settings.notificationWebhookUrl.trim();
-      try {
-        let payload: any;
-        if (webhookUrl.includes('discord.com/api/webhooks')) {
-          payload = buildDiscordPayload(order, settings);
-        } else if (webhookUrl.includes('api.telegram.org') && webhookUrl.includes('sendMessage')) {
-          payload = {
-            text: buildTelegramMessage(order, settings),
-            parse_mode: 'Markdown',
-          };
-        } else {
-          // Standard JSON Webhook Payload for Zapier, Make, n8n, Google Sheets, or custom servers
-          payload = {
-            event: 'order.created',
-            timestamp: new Date().toISOString(),
-            storeName: settings.storeName,
-            order,
-          };
-        }
-
-        const res = await fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          mode: 'cors',
-        });
-
-        report.webhookSent = res.ok;
-        report.webhookStatus = res.status;
-      } catch (err: any) {
-        report.errors.push(`Webhook dispatch error: ${err?.message || err}`);
-      }
-    }
-
-    // 6. Google Sheets Web App URL (if configured)
+    // Google Sheets Web App URL (optional public Apps Script endpoint)
     if (settings.googleWebAppUrl?.trim()) {
       try {
         await fetch(settings.googleWebAppUrl.trim(), {
@@ -335,16 +281,6 @@ export class NotificationHub {
         });
       } catch (err) {
         console.debug('Google Sheets web app dispatch note:', err);
-      }
-    }
-
-    // 7. Merchant Email Dispatch
-    if (settings.enableEmailNotifications !== false && settings.orderNotificationEmail?.trim()) {
-      try {
-        // Can call transactional email worker if deployed, or log for serverless dispatch
-        report.emailDispatched = true;
-      } catch (err: any) {
-        report.errors.push(`Email error: ${err?.message || err}`);
       }
     }
 
