@@ -9,7 +9,16 @@ const mockDb = {
       get: vi.fn(async () => ({
         forEach: (cb: (d: any) => void) => {
           for (const [id, data] of mockCaptainsStore.entries()) {
-            cb({ id, data: () => data });
+            cb({
+              id,
+              data: () => data,
+              ref: {
+                update: vi.fn(async (updates: any) => {
+                  const existing = mockCaptainsStore.get(id) || {};
+                  mockCaptainsStore.set(id, { ...existing, ...updates });
+                }),
+              },
+            });
           }
         },
       })),
@@ -53,6 +62,7 @@ vi.mock('../api/_firebaseAdmin.js', () => ({
 }));
 
 import adminCaptainsHandler from '../api/_handlers/adminCaptains';
+import captainPortalHandler from '../api/_handlers/captainPortal';
 
 function createMockRes() {
   const res: any = {
@@ -236,5 +246,71 @@ describe('Platform Owner Exclusive Driver Management API (/api/admin/captains)',
     expect(bulkRes.statusCode).toBe(200);
     expect(bulkRes.body.deletedCount).toBe(2);
     expect(mockCaptainsStore.size).toBe(0);
+  });
+
+  it('completes the full end-to-end cycle: driver self-registers -> appears in Owner Console -> Owner approves -> driver logs in with code from any device', async () => {
+    // 1. Driver submits join request via public /api/captain/portal (no Firebase Auth needed)
+    const joinRes = createMockRes();
+    await captainPortalHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          action: 'register',
+          name: 'خالد العتيبي',
+          phone: '0534560118',
+          city: 'القنفذة',
+          vehicleType: 'car',
+        },
+      },
+      joinRes
+    );
+    expect(joinRes.statusCode).toBe(200);
+    expect(joinRes.body.success).toBe(true);
+    expect(joinRes.body.captain.status).toBe('pending_activation');
+    // Must NOT leak activationCode to unapproved applicant
+    expect(joinRes.body.captain.activationCode).toBeUndefined();
+
+    // 2. Platform Owner opens Owner Console -> sees the pending driver immediately
+    mockAuth.verifyIdToken.mockResolvedValue({ uid: 'owner_uid', email: 'gaberibra48@gmail.com' });
+    const ownerListRes = createMockRes();
+    await adminCaptainsHandler(
+      { method: 'GET', query: {}, headers: { authorization: 'Bearer owner_tok' } },
+      ownerListRes
+    );
+    expect(ownerListRes.statusCode).toBe(200);
+    expect(ownerListRes.body.captains).toHaveLength(1);
+    const pendingCap = ownerListRes.body.captains[0];
+    expect(pendingCap.name).toBe('خالد العتيبي');
+    expect(pendingCap.city).toBe('القنفذة');
+    expect(pendingCap.activationCode).toMatch(/^CAP-/);
+
+    // 3. Platform Owner approves & activates the driver
+    const activateRes = createMockRes();
+    await adminCaptainsHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer owner_tok' },
+        body: { action: 'activate', captainId: pendingCap.id, platformFeePercent: 2.0 },
+      },
+      activateRes
+    );
+    expect(activateRes.statusCode).toBe(200);
+    const issuedCode = activateRes.body.activationCode;
+
+    // 4. Driver logs in from ANY device using phone (+966 format) + issued code
+    const loginRes = createMockRes();
+    await captainPortalHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: { action: 'login', phone: '+966534560118', activationCode: issuedCode },
+      },
+      loginRes
+    );
+    expect(loginRes.statusCode).toBe(200);
+    expect(loginRes.body.success).toBe(true);
+    expect(loginRes.body.captain.status).toBe('active');
+    expect(loginRes.body.captain.name).toBe('خالد العتيبي');
   });
 });

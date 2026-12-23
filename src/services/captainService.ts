@@ -149,6 +149,43 @@ export class CaptainService {
       return { success: false, error: 'يرجى إدخال رقم جوال سعودي صحيح للتواصل.' };
     }
 
+    // In live browser runtime, register authoritatively via /api/captain/portal (Admin SDK)
+    // so the join request is saved directly to Firestore and immediately appears in Owner Console
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+      try {
+        const res = await fetch(apiUrl('/api/captain/portal'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'register',
+            name: cleanName,
+            phone: cleanPhone,
+            city: params.city.trim(),
+            vehicleType: params.vehicleType,
+            idNumber: params.idNumber?.trim() || '',
+            iban: params.iban?.trim() || '',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return {
+            success: false,
+            error: data.error || 'تعذر إرسال طلب الانضمام. يرجى المحاولة مرة أخرى.',
+          };
+        }
+        const savedCaptain: DeliveryCaptain = data.captain;
+        const updatedList = [savedCaptain, ...this.getAllCaptains().filter((c) => c.id !== savedCaptain.id)];
+        this.saveAllCaptains(updatedList);
+        this.setActiveSessionCaptain(savedCaptain.id);
+        return { success: true, captain: savedCaptain };
+      } catch {
+        return {
+          success: false,
+          error: 'تعذر الاتصال بالخادم لتسجيل الطلب. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.',
+        };
+      }
+    }
+
     const all = this.getAllCaptains();
     const existing = all.find((c) => c.phone.replace(/\D/g, '') === cleanPhone);
     if (existing) {
@@ -199,6 +236,105 @@ export class CaptainService {
       success: true,
       captain: newCaptain,
     };
+  }
+
+  /**
+   * Server-authoritative captain login (works across any device using Phone + Activation Code)
+   */
+  static async loginCaptainCloud(
+    phone: string,
+    activationCode: string
+  ): Promise<{ success: boolean; captain?: DeliveryCaptain; requiresActivation?: boolean; error?: string }> {
+    const cleanPhone = normalizeArabicDigits(phone).replace(/\D/g, '');
+    if (cleanPhone.length < 8) {
+      return { success: false, error: 'يرجى إدخال رقم جوال صحيح.' };
+    }
+
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+      try {
+        const res = await fetch(apiUrl('/api/captain/portal'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'login',
+            phone: cleanPhone,
+            activationCode: activationCode.trim().toUpperCase(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return { success: false, error: data.error || 'تعذر تسجيل الدخول.' };
+        }
+        const cap: DeliveryCaptain = data.captain;
+        const updatedList = [cap, ...this.getAllCaptains().filter((c) => c.id !== cap.id)];
+        this.saveAllCaptains(updatedList);
+        if (cap.status === 'active') {
+          this.setActiveSessionCaptain(cap.id);
+        }
+        return {
+          success: true,
+          captain: cap,
+          requiresActivation: Boolean(data.requiresActivation),
+        };
+      } catch {
+        return { success: false, error: 'تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.' };
+      }
+    }
+
+    const captain = this.getCaptainByPhone(cleanPhone);
+    if (!captain) {
+      return { success: false, error: 'لم يتم العثور على كابتن مسجل بهذا الرقم. يرجى التسجيل أولاً.' };
+    }
+    if (captain.status === 'active') {
+      const cleanCode = activationCode.trim().toUpperCase();
+      if (!cleanCode || (captain.activationCode && cleanCode !== captain.activationCode.toUpperCase())) {
+        return { success: false, error: 'يرجى إدخال كود التفعيل السري الخاص بحسابك للتحقق من هويتك.' };
+      }
+      this.setActiveSessionCaptain(captain.id);
+    }
+    return { success: true, captain, requiresActivation: captain.status === 'pending_activation' };
+  }
+
+  /**
+   * Server-authoritative captain activation with code sent by Platform Owner
+   */
+  static async activateCaptainCloud(
+    captainId: string,
+    phone: string,
+    enteredCode: string
+  ): Promise<{ success: boolean; captain?: DeliveryCaptain; error?: string }> {
+    const cleanCode = enteredCode.trim().toUpperCase();
+    if (!cleanCode) {
+      return { success: false, error: 'يرجى إدخال كود التفعيل الممنوح لك من إدارة المنصة.' };
+    }
+
+    if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+      try {
+        const res = await fetch(apiUrl('/api/captain/portal'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'activate',
+            captainId,
+            phone: normalizeArabicDigits(phone).replace(/\D/g, ''),
+            activationCode: cleanCode,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return { success: false, error: data.error || 'كود التفعيل غير صحيح.' };
+        }
+        const cap: DeliveryCaptain = data.captain;
+        const updatedList = [cap, ...this.getAllCaptains().filter((c) => c.id !== cap.id)];
+        this.saveAllCaptains(updatedList);
+        this.setActiveSessionCaptain(cap.id);
+        return { success: true, captain: cap };
+      } catch {
+        return { success: false, error: 'تعذر الاتصال بالخادم لتفعيل الحساب.' };
+      }
+    }
+
+    return this.activateCaptain(captainId, cleanCode);
   }
 
   /**

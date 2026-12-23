@@ -29,6 +29,9 @@ import { StoreSettings, MerchantUser } from '../../types/store';
 import { DeliveryCaptain } from '../../types/captain';
 import { CaptainService } from '../../services/captainService';
 import { isPlatformSuperOwner } from '../../utils/security';
+import { ALL_SAUDI_CITIES } from '../../utils/cityUtils';
+
+const CUSTOM_CITY_OPTION = '__custom__';
 
 interface PlatformOwnerPortalModalProps {
   isOpen: boolean;
@@ -37,27 +40,6 @@ interface PlatformOwnerPortalModalProps {
   storeSlug?: string;
   currentUser?: MerchantUser | null;
 }
-
-const SAUDI_CITIES = [
-  'الرياض',
-  'جدة',
-  'مكة المكرمة',
-  'المدينة المنورة',
-  'الدمام',
-  'الخبر',
-  'الظهران',
-  'الأحساء',
-  'الطائف',
-  'أبها',
-  'خميس مشيط',
-  'تبوك',
-  'بريدة',
-  'حائل',
-  'جازان',
-  'نجران',
-  'ينبع',
-  'الجبيل',
-];
 
 const FEE_PRESETS = [1.0, 1.5, 2.0, 2.5];
 
@@ -533,16 +515,30 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
                 <div>
                   <label className="block text-xs font-bold text-stone-700 mb-1.5">المدينة *</label>
                   <select
-                    value={formSheet.city}
-                    onChange={(e) => setFormSheet({ ...formSheet, city: e.target.value })}
+                    value={ALL_SAUDI_CITIES.includes(formSheet.city) ? formSheet.city : CUSTOM_CITY_OPTION}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormSheet({ ...formSheet, city: val === CUSTOM_CITY_OPTION ? '' : val });
+                    }}
                     className="w-full px-3.5 py-3 bg-stone-50 border border-stone-300 rounded-xl text-sm text-stone-900 focus:bg-white focus:border-stone-900 outline-none"
                   >
-                    {SAUDI_CITIES.map((city) => (
+                    {ALL_SAUDI_CITIES.map((city) => (
                       <option key={city} value={city}>
                         {city}
                       </option>
                     ))}
+                    <option value={CUSTOM_CITY_OPTION}>أخرى (اكتب اسم المدينة يدوياً)...</option>
                   </select>
+                  {!ALL_SAUDI_CITIES.includes(formSheet.city) && (
+                    <input
+                      type="text"
+                      required
+                      value={formSheet.city}
+                      onChange={(e) => setFormSheet({ ...formSheet, city: e.target.value })}
+                      placeholder="اكتب اسم المدينة أو المحافظة..."
+                      className="mt-2 w-full px-3.5 py-2.5 bg-white border border-stone-300 rounded-xl text-sm text-stone-900 outline-none focus:border-stone-900"
+                    />
+                  )}
                 </div>
 
                 <div>

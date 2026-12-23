@@ -1,5 +1,6 @@
 import adminCaptains from './_handlers/adminCaptains.js';
 import anonymizeCustomerData from './_handlers/anonymizeCustomerData.js';
+import captainPortal from './_handlers/captainPortal.js';
 import createOrder from './_handlers/createOrder.js';
 import createPaylinkInvoice from './_handlers/createPaylinkInvoice.js';
 import createShipment from './_handlers/createShipment.js';
@@ -24,6 +25,7 @@ type ApiHandler = (req: any, res: any) => Promise<any> | any;
 const ROUTES: Record<string, ApiHandler> = {
   'admin/captains': adminCaptains,
   anonymizeCustomerData,
+  'captain/portal': captainPortal,
   createOrder,
   createPaylinkInvoice,
   createShipment,

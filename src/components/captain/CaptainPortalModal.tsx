@@ -23,14 +23,15 @@ import { CaptainService } from '../../services/captainService';
 import { StoreManager } from '../../services/storeManager';
 import { Order } from '../../types/store';
 import { normalizeArabicDigits } from '../../utils/digits';
-import { SAUDI_CITY_COORDINATES } from '../../utils/cityUtils';
+import { ALL_SAUDI_CITIES } from '../../utils/cityUtils';
 
 interface CaptainPortalModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const CITY_OPTIONS = Object.keys(SAUDI_CITY_COORDINATES);
+const CITY_OPTIONS = ALL_SAUDI_CITIES;
+const CUSTOM_CITY_OPTION = '__custom__';
 
 export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, onClose }) => {
   const [activeCaptain, setActiveCaptain] = useState<DeliveryCaptain | null>(null);
@@ -89,10 +90,13 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
 
   if (!isOpen) return null;
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
+    setIsSubmitting(true);
 
     const res = await CaptainService.registerCaptain({
       name,
@@ -100,49 +104,49 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
       city,
       vehicleType,
     });
+    setIsSubmitting(false);
 
     if (res.success && res.captain) {
       setActiveCaptain(res.captain);
-      setSuccessMsg('تم تسجيل طلبك بنجاح! بانتظار إدخال كود التفعيل الممنوح من إدارة المنصة.');
+      setSuccessMsg('تم تسجيل طلبك بنجاح وإرساله لإدارة المنصة! بانتظار استلام كود التفعيل.');
     } else {
       setErrorMsg(res.error || 'حدث خطأ أثناء التسجيل');
     }
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
+    setIsSubmitting(true);
 
-    const captain = CaptainService.getCaptainByPhone(loginPhone);
-    if (!captain) {
-      setErrorMsg('لم يتم العثور على كابتن مسجل بهذا الرقم. يرجى التسجيل أولاً.');
+    const res = await CaptainService.loginCaptainCloud(loginPhone, loginActivationCode);
+    setIsSubmitting(false);
+
+    if (!res.success || !res.captain) {
+      setErrorMsg(res.error || 'لم يتم العثور على كابتن مسجل بهذا الرقم. يرجى التسجيل أولاً.');
       return;
     }
 
-    // Security Gate: Active captains must verify their designated activation code to prevent phone-only takeover
-    if (captain.status === 'active') {
-      const cleanEnteredCode = loginActivationCode.trim().toUpperCase();
-      const expectedCode = (captain.activationCode || '').trim().toUpperCase();
-      if (!cleanEnteredCode || (expectedCode && cleanEnteredCode !== expectedCode)) {
-        setErrorMsg('يرجى إدخال كود التفعيل السري الخاص بحسابك للتحقق من هويتك.');
-        return;
-      }
-      CaptainService.setActiveSessionCaptain(captain.id);
-    }
-
-    setActiveCaptain(captain);
-    loadOrdersForCaptain(captain);
+    setActiveCaptain(res.captain);
+    loadOrdersForCaptain(res.captain);
   };
 
-  const handleActivate = (e: React.FormEvent) => {
+  const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
     if (!activeCaptain) return;
+    setIsSubmitting(true);
 
-    const res = CaptainService.activateCaptain(activeCaptain.id, activationCodeInput);
+    const res = await CaptainService.activateCaptainCloud(
+      activeCaptain.id,
+      activeCaptain.phone,
+      activationCodeInput
+    );
+    setIsSubmitting(false);
+
     if (res.success && res.captain) {
       setActiveCaptain(res.captain);
       setSuccessMsg('تهانينا! تم تفعيل حسابك ككابتن معتمد بنجاح. يمكنك الآن استقبال وتسليم الطلبات.');
@@ -332,8 +336,11 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
                         المدينة الرئيسية للتوصيل:
                       </label>
                       <select
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
+                        value={CITY_OPTIONS.includes(city) ? city : CUSTOM_CITY_OPTION}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCity(val === CUSTOM_CITY_OPTION ? '' : val);
+                        }}
                         className="w-full px-2.5 py-2 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 text-xs"
                       >
                         {CITY_OPTIONS.map((c) => (
@@ -341,7 +348,18 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
                             {c}
                           </option>
                         ))}
+                        <option value={CUSTOM_CITY_OPTION}>أخرى (اكتب المدينة)...</option>
                       </select>
+                      {!CITY_OPTIONS.includes(city) && (
+                        <input
+                          type="text"
+                          required
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          placeholder="اكتب اسم المدينة..."
+                          className="mt-1.5 w-full px-2.5 py-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs"
+                        />
+                      )}
                     </div>
 
                     <div>
