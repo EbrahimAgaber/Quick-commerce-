@@ -165,7 +165,7 @@ service cloud.firestore {
       allow update: if isPlatformOwner() ||
                     (isSignedIn() && request.auth.uid == captainId && isValidId(captainId) &&
                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vehicleType', 'city', 'lastActiveAt']));
-      allow delete: if false;
+      allow delete: if isPlatformOwner();
     }
   }
 }

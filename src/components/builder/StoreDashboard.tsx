@@ -1327,6 +1327,19 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             <span>{copiedLink ? 'تم نسخ الرابط' : 'مشاركة رابط المتجر'}</span>
           </button>
 
+          {/* Platform Owner Exclusive Quick Action (100% invisible to merchants & shoppers) */}
+          {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
+            <button
+              type="button"
+              onClick={onOpenPlatformOwnerPortal}
+              className="px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl text-xs sm:text-sm shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="لوحة مالك المنصة — تسجيل وحذف الكباتن وإصدار الأكواد"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>إدارة الكباتن (المالك)</span>
+            </button>
+          )}
+
           {/* Secondary / Utility Tools Dropdown */}
           <div className="relative" ref={toolsMenuRef}>
             <button

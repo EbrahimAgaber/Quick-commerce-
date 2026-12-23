@@ -331,6 +331,7 @@ export interface MerchantUser {
   name: string;
   email: string;
   avatarUrl?: string;
+  role?: 'platform_owner' | 'merchant';
   createdAt: string;
 }
 

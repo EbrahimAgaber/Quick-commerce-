@@ -1,7 +1,8 @@
 import { DeliveryCaptain } from '../types/captain';
 import { isSameSaudiCity } from '../utils/cityUtils';
 import { normalizeArabicDigits } from '../utils/digits';
-import { db, isFirebaseConfigured } from './firebase';
+import { apiUrl } from '../utils/apiUrl';
+import { auth, db, isFirebaseConfigured } from './firebase';
 import { collection, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const CAPTAINS_STORAGE_KEY = 'quick_ecommerce_captains_v2';
@@ -476,5 +477,203 @@ export class CaptainService {
     }
 
     return { success: true, captain };
+  }
+
+  /**
+   * Server-verified check for Platform Owner privileges (never leaks owner email to client bundle).
+   * Also auto-syncs the `role: 'platform_owner'` Firebase custom claim on first sign-in.
+   */
+  static async verifyPlatformOwnerStatus(): Promise<boolean> {
+    if (typeof window === 'undefined' || isNodeTestEnvironment() || !auth.currentUser) {
+      return false;
+    }
+    try {
+      // 1. Check existing Firebase ID token claim first
+      const tokenResult = await auth.currentUser.getIdTokenResult();
+      if (tokenResult?.claims?.role === 'platform_owner') {
+        return true;
+      }
+
+      // 2. Ask server-authoritative endpoint to verify owner identity & bootstrap custom claim
+      const idToken = tokenResult?.token || (await auth.currentUser.getIdToken());
+      const res = await fetch(apiUrl('/api/admin/captains?check=1'), {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data?.isPlatformOwner) {
+        // Refresh ID token once so newly-bootstrapped custom claim is available to Firestore rules
+        if (data.claimSynced) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  private static async getOwnerAuthHeaders(): Promise<Record<string, string>> {
+    const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  }
+
+  /**
+   * Platform Owner API: Fetch all captains across all statuses via Admin SDK
+   */
+  static async ownerFetchAllCaptains(): Promise<{
+    success: boolean;
+    captains: DeliveryCaptain[];
+    error?: string;
+  }> {
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), { method: 'GET', headers });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, captains: this.getAllCaptains(), error: data.error || 'تعذر تحميل قائمة الكباتن.' };
+      }
+      const list: DeliveryCaptain[] = Array.isArray(data.captains) ? data.captains : [];
+      this.saveAllCaptains(list);
+      return { success: true, captains: list };
+    } catch (err: any) {
+      return { success: false, captains: this.getAllCaptains(), error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
+  }
+
+  /**
+   * Platform Owner API: Directly register a new driver and issue their activation code
+   */
+  static async ownerRegisterCaptain(params: {
+    name: string;
+    phone: string;
+    city: string;
+    vehicleType: 'car' | 'motorcycle' | 'van';
+    platformFeePercent?: number;
+    activationCode?: string;
+    idNumber?: string;
+    iban?: string;
+    activateImmediately?: boolean;
+  }): Promise<{
+    success: boolean;
+    captain?: DeliveryCaptain;
+    activationCode?: string;
+    whatsAppUrl?: string;
+    error?: string;
+  }> {
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'register', ...params }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'فشل تسجيل الكابتن.' };
+      }
+      const all = [data.captain, ...this.getAllCaptains().filter((c) => c.id !== data.captain.id)];
+      this.saveAllCaptains(all);
+      return {
+        success: true,
+        captain: data.captain,
+        activationCode: data.activationCode,
+        whatsAppUrl: data.whatsAppUrl,
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
+  }
+
+  /**
+   * Platform Owner API: Approve and activate a pending captain with agreed fee & code
+   */
+  static async ownerActivateCaptainRemote(
+    captainId: string,
+    platformFeePercent: number = 2.0,
+    activationCode?: string
+  ): Promise<{
+    success: boolean;
+    captain?: DeliveryCaptain;
+    activationCode?: string;
+    whatsAppUrl?: string;
+    error?: string;
+  }> {
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'activate', captainId, platformFeePercent, activationCode }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'فشل تفعيل الكابتن.' };
+      }
+      const all = this.getAllCaptains().map((c) => (c.id === captainId ? data.captain : c));
+      this.saveAllCaptains(all);
+      return {
+        success: true,
+        captain: data.captain,
+        activationCode: data.activationCode,
+        whatsAppUrl: data.whatsAppUrl,
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
+  }
+
+  /**
+   * Platform Owner API: Update captain fee, code, city, vehicle, or status (active/suspended)
+   */
+  static async ownerUpdateCaptain(
+    captainId: string,
+    updates: Partial<Pick<DeliveryCaptain, 'name' | 'city' | 'vehicleType' | 'platformFeePercent' | 'activationCode' | 'status'>>
+  ): Promise<{ success: boolean; captain?: DeliveryCaptain; whatsAppUrl?: string; error?: string }> {
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'update', captainId, ...updates }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'فشل تحديث بيانات الكابتن.' };
+      }
+      const all = this.getAllCaptains().map((c) => (c.id === captainId ? data.captain : c));
+      this.saveAllCaptains(all);
+      return { success: true, captain: data.captain, whatsAppUrl: data.whatsAppUrl };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
+  }
+
+  /**
+   * Platform Owner API: Permanently delete a captain from Firestore and local cache
+   */
+  static async ownerDeleteCaptain(captainId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'delete', captainId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'فشل حذف الكابتن.' };
+      }
+      const all = this.getAllCaptains().filter((c) => c.id !== captainId);
+      this.saveAllCaptains(all);
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
   }
 }

@@ -24,6 +24,7 @@ import { apiUrl } from './utils/apiUrl';
 import { injectStoreSEO, injectPlatformSEO } from './utils/seoManager';
 import { syncDynamicPwaManifest } from './utils/pwaManager';
 import { isPlatformSuperOwner } from './utils/security';
+import { CaptainService } from './services/captainService';
 
 // Core Storefront Layout & Components (Eagerly loaded for instant First Contentful Paint)
 import { Navbar, AppViewMode, DevicePreviewMode } from './components/layout/Navbar';
@@ -273,6 +274,15 @@ export default function App() {
         };
         AuthService.setCurrentUser(merchant);
         setCurrentUser(merchant);
+
+        // Server-verified Platform Owner check (strictly invisible to merchants & shoppers)
+        CaptainService.verifyPlatformOwnerStatus().then((isOwner) => {
+          if (isOwner) {
+            const ownerUser: MerchantUser = { ...merchant, role: 'platform_owner' };
+            AuthService.setCurrentUser(ownerUser);
+            setCurrentUser(ownerUser);
+          }
+        });
 
         // Claim any onboarding guest stores created before login
         StoreManager.claimGuestStores(fbUser.uid);
