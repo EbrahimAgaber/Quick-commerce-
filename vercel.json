@@ -12,7 +12,7 @@
         },
         {
           "key": "X-Frame-Options",
-          "value": "DENY"
+          "value": "SAMEORIGIN"
         },
         {
           "key": "Referrer-Policy",
@@ -24,7 +24,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://*.firebaseapp.com https://cdn.moyasar.com https://cdn.jsdelivr.net https://paylink.sa https://challenges.cloudflare.com https://maps.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.moyasar.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.unsplash.com https://firebasestorage.googleapis.com https://*.googleusercontent.com https://cdn.moyasar.com https://paylink.sa https://maps.gstatic.com https://maps.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.moyasar.com https://restpilot.paylink.sa https://restapi.paylink.sa https://challenges.cloudflare.com https://maps.googleapis.com; frame-src 'self' https://*.firebaseapp.com https://api.moyasar.com https://restpilot.paylink.sa https://restapi.paylink.sa https://challenges.cloudflare.com; worker-src 'self'; object-src 'none'; base-uri 'self';"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://*.firebaseapp.com https://cdn.moyasar.com https://cdn.jsdelivr.net https://paylink.sa https://challenges.cloudflare.com https://maps.googleapis.com https://www.googletagmanager.com https://connect.facebook.net https://analytics.tiktok.com https://sc-static.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.moyasar.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.vercel.app https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.moyasar.com https://restpilot.paylink.sa https://restapi.paylink.sa https://challenges.cloudflare.com https://maps.googleapis.com https://www.google-analytics.com https://analytics.google.com https://api.telegram.org https://api.torod.co https://stage-api.torod.co https://track.smsaexpress.com https://ws.aramex.net https://api.splonline.com.sa; frame-src 'self' https://*.firebaseapp.com https://api.moyasar.com https://restpilot.paylink.sa https://restapi.paylink.sa https://challenges.cloudflare.com https://maps.google.com; manifest-src 'self' blob: data:; worker-src 'self'; object-src 'none'; base-uri 'self';"
         }
       ]
     },
@@ -34,6 +34,41 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/icons/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json; charset=utf-8"
+        }
+      ]
+    },
+    {
+      "source": "/firebase-messaging-sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate, max-age=0"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
         }
       ]
     },
@@ -68,7 +103,7 @@
   "crons": [
     {
       "path": "/api/releaseExpiredOrders",
-      "schedule": "*/10 * * * *"
+      "schedule": "0 3 * * *"
     }
   ]
 }

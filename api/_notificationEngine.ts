@@ -572,7 +572,8 @@ export async function processNotificationJob(
           notification: {
             title: copy.title,
             body: copy.body,
-            icon: '/og-image.jpg',
+            icon: '/icons/icon-192.png',
+            badge: '/icons/badge-72.png',
             dir: 'rtl',
             lang: 'ar',
             tag: `order-${orderId}`,
