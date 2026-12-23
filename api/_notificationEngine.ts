@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { waitUntil } from '@vercel/functions';
-import { getAdminFirestore, getAdminMessaging, hasFirebaseAdminCredentials } from './_firebaseAdmin';
-import { generateWebhookSignature } from './_security';
+import { getAdminFirestore, getAdminMessaging, hasFirebaseAdminCredentials } from './_firebaseAdmin.js';
+import { generateWebhookSignature } from './_security.js';
 
 export type NotificationEventType =
   | 'order.created'

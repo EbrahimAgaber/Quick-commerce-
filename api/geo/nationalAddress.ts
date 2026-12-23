@@ -1,4 +1,4 @@
-import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from '../_security';
+import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from '../_security.js';
 
 interface SplAddressResponse {
   success: boolean;

@@ -1,4 +1,4 @@
-import { getAdminFirestore } from './_firebaseAdmin';
+import { getAdminFirestore } from './_firebaseAdmin.js';
 
 export interface ReleaseOrderStockResult {
   success: boolean;

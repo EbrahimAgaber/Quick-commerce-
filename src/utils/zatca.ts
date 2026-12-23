@@ -6,7 +6,7 @@
  * 3. Phase 2 Simplified Tax Invoices (Integration & Clearance Phase: TLV Base64 Tags 1–9 with UUID & SHA-256 Hash)
  */
 
-import { StoreSettings } from '../types/store';
+import { StoreSettings } from '../types/store.js';
 
 export type ZatcaComplianceType = 'non_registered' | 'phase_1' | 'phase_2';
 

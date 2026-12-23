@@ -11,6 +11,7 @@ coverage/
 firebase-applet-config.json
 .firebase/
 .aistudio/
+.vercel/
 
 # Local database runtime session and cache
 data/
@@ -28,3 +29,4 @@ android/local.properties
 ios/App/Pods/
 ios/App/App/public/
 ios/DerivedData/
+.vercel

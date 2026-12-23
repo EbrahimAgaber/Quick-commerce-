@@ -1,7 +1,7 @@
-import { Order, StoreSettings, getProductUnitLabel } from '../types/store';
-import { normalizeArabicDigits, toWhatsAppNumber } from './digits';
-import { getZatcaComplianceType } from './zatca';
-import { publicWebUrl } from './apiUrl';
+import { Order, StoreSettings, getProductUnitLabel } from '../types/store.js';
+import { normalizeArabicDigits, toWhatsAppNumber } from './digits.js';
+import { getZatcaComplianceType } from './zatca.js';
+import { publicWebUrl } from './apiUrl.js';
 
 /**
  * Generates a high-entropy, collision-resistant order reference (e.g. "BA-8F3K9M2X").

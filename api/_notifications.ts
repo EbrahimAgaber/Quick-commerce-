@@ -1,5 +1,5 @@
-import { generateWebhookSignature } from './_security';
-import { getAdminFirestore, hasFirebaseAdminCredentials } from './_firebaseAdmin';
+import { generateWebhookSignature } from './_security.js';
+import { getAdminFirestore, hasFirebaseAdminCredentials } from './_firebaseAdmin.js';
 
 export interface ServerNotificationResult {
   telegramSent: boolean;

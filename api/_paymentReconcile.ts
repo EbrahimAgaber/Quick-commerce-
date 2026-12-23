@@ -1,10 +1,10 @@
-import { getAdminFirestore } from './_firebaseAdmin';
-import { releaseOrderStock } from './_stockManager';
+import { getAdminFirestore } from './_firebaseAdmin.js';
+import { releaseOrderStock } from './_stockManager.js';
 import {
   enqueueNotificationJobInTransaction,
   processNotificationJob,
   scheduleNotificationDispatch,
-} from './_notificationEngine';
+} from './_notificationEngine.js';
 
 export interface ReconcilePaymentOptions {
   storeId: string;

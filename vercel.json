@@ -92,8 +92,12 @@
   ],
   "rewrites": [
     {
+      "source": "/api/geo/nationalAddress",
+      "destination": "/api/geo/nationalAddress"
+    },
+    {
       "source": "/api/(.*)",
-      "destination": "/api/$1"
+      "destination": "/api/index?__route=$1"
     },
     {
       "source": "/(.*)",

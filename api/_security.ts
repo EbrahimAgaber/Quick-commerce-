@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import * as crypto from 'crypto';
-import { getAdminFirestore } from './_firebaseAdmin';
+import { getAdminFirestore } from './_firebaseAdmin.js';
 
 export interface RateLimitResult {
   allowed: boolean;

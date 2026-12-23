@@ -23,7 +23,7 @@
     "build:mobile": "npm run build && npx cap sync"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "22.x"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
@@ -39,7 +39,7 @@
     "@vis.gl/react-google-maps": "^1.10.1",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "firebase": "^13.0.0",
-    "firebase-admin": "^14.5.0",
+    "firebase-admin": "^13.10.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "pino": "^10.4.0",
