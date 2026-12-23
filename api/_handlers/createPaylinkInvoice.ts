@@ -106,6 +106,46 @@ export default async function handler(req: any, res: any) {
       ? `${hostOrigin}/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_cancel=1`
       : `/?store=${encodeURIComponent(storeSlug)}&order=${encodeURIComponent(orderId)}&paylink_cancel=1`;
 
+    // Prevent Open Redirect: validate client-supplied callback/cancel URLs against allowed origins
+    const allowedOrigins = new Set<string>();
+    if (hostOrigin) {
+      try { allowedOrigins.add(new URL(hostOrigin).origin.toLowerCase()); } catch {}
+    }
+    if (process.env.ALLOWED_ORIGIN) {
+      process.env.ALLOWED_ORIGIN.split(',').forEach((o) => {
+        const trimmed = o.trim();
+        if (trimmed && trimmed !== '*') {
+          try { allowedOrigins.add(new URL(trimmed).origin.toLowerCase()); } catch {}
+        }
+      });
+    }
+    if (storeSettings.customDomain) {
+      const domain = String(storeSettings.customDomain).trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      if (domain) allowedOrigins.add(`https://${domain}`.toLowerCase());
+    }
+
+    const isAllowedRedirectUrl = (candidate: unknown): candidate is string => {
+      if (typeof candidate !== 'string' || !candidate.trim()) return false;
+      try {
+        const parsed = new URL(candidate.trim());
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+        if (allowedOrigins.size === 0) return true;
+        return allowedOrigins.has(parsed.origin.toLowerCase());
+      } catch {
+        return false;
+      }
+    };
+
+    if (callBackUrl && !isAllowedRedirectUrl(callBackUrl)) {
+      return res.status(400).json({ error: 'رابط العودة (callBackUrl) غير مسموح به.', success: false });
+    }
+    if (cancelUrl && !isAllowedRedirectUrl(cancelUrl)) {
+      return res.status(400).json({ error: 'رابط الإلغاء (cancelUrl) غير مسموح به.', success: false });
+    }
+
+    const safeCallbackUrl = callBackUrl ? String(callBackUrl).trim() : defaultCallbackUrl;
+    const safeCancelUrl = cancelUrl ? String(cancelUrl).trim() : defaultCancelUrl;
+
     const clientName = orderData.customerName || orderData.customer?.name || 'عميل المتجر';
     const clientMobile = orderData.customerPhone || orderData.customer?.phone || '';
 
@@ -114,8 +154,8 @@ export default async function handler(req: any, res: any) {
       {
         orderNumber: orderId,
         amount: orderGrandTotal,
-        callBackUrl: callBackUrl || defaultCallbackUrl,
-        cancelUrl: cancelUrl || defaultCancelUrl,
+        callBackUrl: safeCallbackUrl,
+        cancelUrl: safeCancelUrl,
         clientName,
         clientMobile,
         currency: storeSettings.currency === 'ر.س' ? 'SAR' : storeSettings.currency || 'SAR',

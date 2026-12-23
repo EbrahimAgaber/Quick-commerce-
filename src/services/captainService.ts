@@ -2,7 +2,7 @@ import { DeliveryCaptain } from '../types/captain';
 import { isSameSaudiCity } from '../utils/cityUtils';
 import { normalizeArabicDigits } from '../utils/digits';
 import { db, isFirebaseConfigured } from './firebase';
-import { collection, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const CAPTAINS_STORAGE_KEY = 'quick_ecommerce_captains_v2';
 const ACTIVE_CAPTAIN_SESSION_KEY = 'quick_active_captain_id';
@@ -51,9 +51,10 @@ export class CaptainService {
   }
 
   /**
-   * Fetches latest registered captains from Firestore collection 'captains'
+   * Fetches latest registered captains from Firestore collection 'captains'.
+   * Merchants query only active captains (matching Firestore security rules); platform owner queries all.
    */
-  static async fetchCaptainsFromCloud(): Promise<DeliveryCaptain[]> {
+  static async fetchCaptainsFromCloud(options?: { isPlatformOwner?: boolean }): Promise<DeliveryCaptain[]> {
     const localList = this.getAllCaptains();
     if (!isFirebaseConfigured || typeof window === 'undefined' || isNodeTestEnvironment()) {
       return localList;
@@ -61,7 +62,10 @@ export class CaptainService {
 
     try {
       const captainsCol = collection(db, 'captains');
-      const snap = await getDocs(captainsCol);
+      const targetQuery = options?.isPlatformOwner
+        ? captainsCol
+        : query(captainsCol, where('status', '==', 'active'));
+      const snap = await getDocs(targetQuery);
       if (!snap.empty) {
         const cloudList: DeliveryCaptain[] = [];
         snap.forEach((d) => {

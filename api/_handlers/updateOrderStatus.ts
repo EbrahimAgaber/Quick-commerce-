@@ -1,5 +1,12 @@
 import { getAdminFirestore, getAdminAuth } from '../_firebaseAdmin.js';
-import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from '../_security.js';
+import {
+  handleCors,
+  evaluateRateLimit,
+  setRateLimitHeaders,
+  getClientIp,
+  generateDriverDispatchToken,
+  verifyDriverDispatchToken,
+} from '../_security.js';
 import {
   enqueueNotificationJob,
   processNotificationJob,
@@ -43,6 +50,7 @@ export default async function handler(req: any, res: any) {
     restockItems,
     // Customer return request verification
     phoneLast4,
+    dispatchToken,
     source, // 'merchant' | 'driver' | 'shopper'
   } = req.body || {};
 
@@ -128,23 +136,28 @@ export default async function handler(req: any, res: any) {
     } else if (source === 'driver') {
       // Drivers can transition orders to 'Out for Delivery', 'Delivered', or 'Cancelled' (doorstep rejection)
       const allowedDriverStatuses = ['Out for Delivery', 'Delivered', 'Cancelled'];
-      if (status && !allowedDriverStatuses.includes(status)) {
+      if (!status || !allowedDriverStatuses.includes(status)) {
         return res.status(403).json({ error: 'Driver not permitted to set this status.', success: false });
       }
 
-      // If driver is marking order as 'Delivered' or 'Cancelled', verify delivery PIN or assigned courier phone!
-      if (status === 'Delivered' || status === 'Cancelled') {
+      // Mandatory cryptographic authorization: either merchant auth OR a valid order-scoped HMAC dispatchToken
+      const tokenFromReq = (dispatchToken || req.headers?.['x-driver-token'] || '').toString().trim();
+      const hasValidDispatchToken = verifyDriverDispatchToken(tokenFromReq, cleanStoreId, cleanOrderId);
+
+      if (!isMerchantAuthenticated && !hasValidDispatchToken) {
+        return res.status(403).json({
+          error: 'رابط أو رمز تفويض المندوب غير صالح أو منتهي الصلاحية.',
+          success: false,
+        });
+      }
+
+      // For 'Delivered', additionally enforce the customer's 4-digit delivery PIN
+      if (status === 'Delivered' && !isMerchantAuthenticated) {
         const expectedPin = existingOrder.deliveryPin || (existingOrder.id ? (existingOrder.id.replace(/\D/g, '').slice(-4) || '0000') : '');
         const providedPin = (req.body?.deliveryPin || req.body?.pin || '').toString().trim();
-        const providedCourierPhone = (req.body?.courierPhone || '').toString().replace(/\D/g, '');
-        const assignedCourierPhone = (existingOrder.courierPhone || '').toString().replace(/\D/g, '');
-        const isAssignedCourier =
-          status === 'Cancelled' &&
-          Boolean(providedCourierPhone && assignedCourierPhone && assignedCourierPhone.endsWith(providedCourierPhone.slice(-8)));
-
-        if (!isMerchantAuthenticated && !isAssignedCourier && (!providedPin || providedPin !== expectedPin)) {
+        if (!providedPin || providedPin !== expectedPin) {
           return res.status(403).json({
-            error: 'رمز تأكيد التسليم (PIN) غير صحيح أو لم يتم التحقق من صلاحية المندوب.',
+            error: 'رمز تأكيد التسليم (PIN) غير صحيح.',
             success: false,
           });
         }
@@ -172,16 +185,19 @@ export default async function handler(req: any, res: any) {
       orderUpdates.status = status;
     }
     if (trackingNotes !== undefined) orderUpdates.trackingNotes = trackingNotes;
-    if (courierName !== undefined) orderUpdates.courierName = courierName;
-    if (courierPhone !== undefined) orderUpdates.courierPhone = courierPhone;
-    if (trackingNumber !== undefined) orderUpdates.trackingNumber = trackingNumber;
-    if (trackingUrl !== undefined) orderUpdates.trackingUrl = trackingUrl;
+    // Restrict courier assignment, carrier tracking, and cash settlement strictly to authenticated merchants
+    if (source !== 'driver' && source !== 'shopper') {
+      if (courierName !== undefined) orderUpdates.courierName = courierName;
+      if (courierPhone !== undefined) orderUpdates.courierPhone = courierPhone;
+      if (trackingNumber !== undefined) orderUpdates.trackingNumber = trackingNumber;
+      if (trackingUrl !== undefined) orderUpdates.trackingUrl = trackingUrl;
+    }
 
     // Delivery specifics
     if (status === 'Delivered') {
       const deliveredTime = driverDeliveredAt || nowIso;
       orderUpdates.driverDeliveredAt = deliveredTime;
-      if (driverCashCollected !== undefined) {
+      if (driverCashCollected !== undefined && source !== 'driver') {
         orderUpdates.driverCashCollected = Number(driverCashCollected);
       } else if (existingOrder.paymentMethod === 'cod' || existingOrder.paymentMethod === 'الدفع عند الاستلام') {
         orderUpdates.driverCashCollected = existingOrder.grandTotal;
@@ -192,7 +208,7 @@ export default async function handler(req: any, res: any) {
       orderUpdates.returnEligibleUntil = eligibleUntil;
     }
 
-    if (driverSettled !== undefined) {
+    if (driverSettled !== undefined && source !== 'driver' && source !== 'shopper') {
       orderUpdates.driverSettled = Boolean(driverSettled);
       if (driverSettled) {
         orderUpdates.driverSettledAt = nowIso;
@@ -341,11 +357,17 @@ export default async function handler(req: any, res: any) {
       );
     }
 
+    const driverDispatchToken =
+      source !== 'driver' && source !== 'shopper'
+        ? generateDriverDispatchToken(cleanStoreId, cleanOrderId) || undefined
+        : undefined;
+
     return res.status(200).json({
       success: true,
       order: mergedOrder,
       orderId: cleanOrderId,
       status: mergedOrder.status,
+      ...(driverDispatchToken ? { driverDispatchToken } : {}),
     });
   } catch (err: any) {
     console.error('Order status update error:', err);

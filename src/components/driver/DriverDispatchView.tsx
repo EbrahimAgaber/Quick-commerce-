@@ -130,10 +130,16 @@ export const DriverDispatchView: React.FC<DriverDispatchViewProps> = ({
       StoreManager.updateStore({ ...store, orders: updatedOrders });
     }
 
+    const dispatchToken =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('token') || undefined
+        : undefined;
+
     try {
       await StoreManager.updateOrderInStore(targetStoreId, updatedOrder, {
         source: 'driver',
         deliveryPin: pin || order.deliveryPin || (order ? getOrderDeliveryPin(order) : undefined),
+        dispatchToken,
         restockItems: newStatus === 'Cancelled',
       });
     } catch (err) {

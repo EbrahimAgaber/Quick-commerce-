@@ -1,5 +1,5 @@
 import { getAdminFirestore, getAdminAuth } from '../_firebaseAdmin.js';
-import { handleCors } from '../_security.js';
+import { handleCors, evaluateRateLimit, setRateLimitHeaders, getClientIp } from '../_security.js';
 
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
@@ -9,6 +9,13 @@ export default async function handler(req: any, res: any) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed. Use POST.', success: false });
+  }
+
+  const clientIp = getClientIp(req);
+  const ipLimit = await evaluateRateLimit(`refund_ip_${clientIp}`, 20, 10 * 60 * 1000);
+  setRateLimitHeaders(res, ipLimit);
+  if (!ipLimit.allowed) {
+    return res.status(429).json({ error: 'Too many refund requests. Please wait.', success: false });
   }
 
   // 1. Authenticate Merchant
@@ -129,7 +136,8 @@ export default async function handler(req: any, res: any) {
       let secretKey = process.env.MOYASAR_SECRET_KEY || '';
       if (privatePaymentSnap.exists) {
         const pData = privatePaymentSnap.data() || {};
-        if (pData.secretKey) secretKey = pData.secretKey;
+        if (pData.moyasarSecretKey) secretKey = pData.moyasarSecretKey;
+        else if (pData.secretKey) secretKey = pData.secretKey;
       }
 
       if (!secretKey) {

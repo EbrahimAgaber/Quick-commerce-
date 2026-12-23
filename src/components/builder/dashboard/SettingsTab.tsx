@@ -3092,21 +3092,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setEditableSettings({
-                          ...editableSettings,
-                          zatcaComplianceType: 'phase_2',
-                        })
-                      }
-                      className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
-                        editableSettings.zatcaComplianceType === 'phase_2'
-                          ? 'border-purple-600 bg-purple-50/70 ring-1 ring-purple-500'
-                          : 'border-stone-200 bg-stone-50 hover:bg-white'
-                      }`}
+                      disabled
+                      title="المرحلة الثانية (الربط المباشر مع فاتورة) قيد الاعتماد النظامي — استخدم المرحلة 1 حالياً"
+                      className="p-3.5 rounded-2xl border border-stone-200 bg-stone-100/80 text-right opacity-70 cursor-not-allowed"
                     >
-                      <p className="font-bold text-stone-900">المرحلة 2 (الربط والتكامل)</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-stone-700">المرحلة 2 (الربط والتكامل)</p>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          قريباً — قيد الاعتماد
+                        </span>
+                      </div>
                       <p className="text-[11px] text-stone-500 mt-1 leading-relaxed">
-                        الربط مع منصة فاتورة (FATOORA) والختم الرقمي
+                        الربط المعتمد مع منصة فاتورة (FATOORA) قيد التفعيل؛ استخدم المرحلة 1 للفواتير الضريبية المبسطة (QR) حالياً.
                       </p>
                     </button>
                   </div>

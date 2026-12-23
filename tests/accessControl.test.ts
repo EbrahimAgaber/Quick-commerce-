@@ -6,13 +6,13 @@ import { RESERVED_SLUGS } from '../src/services/storeManager';
 describe('Firestore Rules & Access Control (S1, S4, S6, S7)', () => {
   const rulesContent = fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf-8');
 
-  it('rules allow validated order creation and restrict management to store owners', () => {
+  it('rules deny direct client order creation (server-authoritative) and restrict management to store owners', () => {
     const orderMatch = rulesContent.match(/match \/orders\/\{orderId\} \{[\s\S]*?\}/);
     expect(orderMatch).not.toBeNull();
     const orderRules = orderMatch![0];
 
-    // Orders are strictly schema-validated via isValidNewOrder
-    expect(orderRules).toContain('isValidNewOrder');
+    // Orders must be created server-side via /api/createOrder (Admin SDK)
+    expect(orderRules).toContain('allow create: if false;');
     expect(orderRules).toContain('allow get, list: if isStoreOwner(storeId);');
     expect(orderRules).toContain('allow delete: if false;');
     expect(orderRules).toContain('returnStatus');
@@ -28,14 +28,14 @@ describe('Firestore Rules & Access Control (S1, S4, S6, S7)', () => {
     expect(privateRules).toContain('allow read, write: if isStoreOwner(storeId);');
   });
 
-  it('rules protect order tracking projection and disallow arbitrary listing', () => {
+  it('rules protect order tracking projection and disallow arbitrary listing or client creation', () => {
     const trackingMatch = rulesContent.match(/match \/tracking\/\{orderId\} \{[\s\S]*?\}/);
     expect(trackingMatch).not.toBeNull();
     const trackingRules = trackingMatch![0];
 
-    // Minimal tracking projection restricts listing and protects customer privacy
+    // Minimal tracking projection restricts listing and denies direct client creation
     expect(trackingRules).toContain('allow list: if false;');
-    expect(trackingRules).toContain('allow create: if isValidId(orderId)');
+    expect(trackingRules).toContain('allow create: if false;');
   });
 
   it('rules prevent creating or deleting the demo store store_aurora_01', () => {
@@ -59,16 +59,14 @@ describe('Firestore Rules & Access Control (S1, S4, S6, S7)', () => {
     expect(RESERVED_SLUGS.has('aurora')).toBe(true);
   });
 
-  it('strictly restricts platform super-owner privileges to gaberibra48@gmail.com', async () => {
+  it('strictly restricts platform super-owner privileges via custom claim and never hardcodes personal emails', async () => {
     const { isPlatformSuperOwner, PLATFORM_OWNER_EMAIL } = await import('../src/utils/security');
-    expect(PLATFORM_OWNER_EMAIL).toBe('gaberibra48@gmail.com');
+    expect(PLATFORM_OWNER_EMAIL).not.toBe('gaberibra48@gmail.com');
 
-    // Super owner email
-    expect(isPlatformSuperOwner('gaberibra48@gmail.com')).toBe(true);
-    expect(isPlatformSuperOwner('GABERIBRA48@GMAIL.COM')).toBe(true);
-    expect(isPlatformSuperOwner({ email: 'gaberibra48@gmail.com' })).toBe(true);
+    // Custom claim platform_owner
+    expect(isPlatformSuperOwner({ email: 'owner@quick.sa', role: 'platform_owner' })).toBe(true);
 
-    // Any other user or merchant
+    // Any other user or merchant without custom claim
     expect(isPlatformSuperOwner('merchant@quick.sa')).toBe(false);
     expect(isPlatformSuperOwner('attacker@gmail.com')).toBe(false);
     expect(isPlatformSuperOwner(null)).toBe(false);

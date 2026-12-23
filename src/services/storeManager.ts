@@ -1541,41 +1541,8 @@ export class StoreManager {
       }
     }
 
-    if (isFirebaseConfigured && storeId && storeId !== 'store_aurora_01') {
-      try {
-        const orderRef = doc(db, 'stores', storeId, 'orders', order.id);
-        const sanitizedOrder = JSON.parse(JSON.stringify(order));
-        await setDoc(orderRef, sanitizedOrder);
-
-        // Also persist minimal public tracking projection directly to Firestore
-        try {
-          const trackingRef = doc(db, 'tracking', order.id);
-          const cleanPhone = (order.customerPhone || '').replace(/\D/g, '');
-          await setDoc(trackingRef, {
-            orderId: order.id,
-            storeId,
-            status: order.status || 'Received',
-            timestamp: order.timestamp || new Date().toISOString(),
-            deliveryType: order.deliveryType || 'delivery',
-            itemsSummary: order.itemsSummary || '',
-            grandTotal: order.grandTotal || 0,
-            shippingFee: order.shippingFee || 0,
-            paymentMethod: order.paymentMethod || '',
-            phoneLast4: cleanPhone.slice(-4),
-            returnStatus: null,
-            returnEligibleUntil: null,
-          });
-        } catch (trackErr) {
-          console.warn('Tracking projection write notice:', trackErr);
-        }
-
-        return true;
-      } catch (err) {
-        console.warn('Could not write customer order to Firestore:', err);
-        return false;
-      }
-    }
-
+    // Production order & tracking writes are strictly server-authoritative via /api/createOrder (Admin SDK).
+    // Local cache update above keeps optimistic UI and demo/offline mode functional without direct Firestore writes.
     return true;
   }
 
@@ -1676,7 +1643,7 @@ export class StoreManager {
   static async updateOrderInStore(
     storeId: string, 
     updatedOrder: Order,
-    options?: { restockItems?: boolean; source?: 'merchant' | 'driver'; deliveryPin?: string }
+    options?: { restockItems?: boolean; source?: 'merchant' | 'driver'; deliveryPin?: string; dispatchToken?: string }
   ): Promise<boolean> {
     const store = this.getStoreById(storeId);
     if (store && Array.isArray(store.orders)) {
@@ -1733,6 +1700,7 @@ export class StoreManager {
             driverDeliveredAt: updatedOrder.driverDeliveredAt,
             driverSettled: updatedOrder.driverSettled,
             deliveryPin: options?.deliveryPin || updatedOrder.deliveryPin,
+            dispatchToken: options?.dispatchToken,
             returnReason: updatedOrder.returnReason,
             returnNotes: updatedOrder.returnNotes,
             returnItems: updatedOrder.returnItems,

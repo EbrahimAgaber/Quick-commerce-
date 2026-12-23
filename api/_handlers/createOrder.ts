@@ -89,9 +89,18 @@ export default async function handler(req: any, res: any) {
   }
 
   // 3. Cloudflare Turnstile Bot Token Verification
-  // When TURNSTILE_SECRET_KEY is configured, tokens are mandatory and validated. No bypass.
+  // When TURNSTILE_SECRET_KEY is configured, tokens are mandatory and validated.
+  // In production, fail closed if TURNSTILE_SECRET_KEY is missing.
   const isTurnstileConfigured = Boolean(process.env.TURNSTILE_SECRET_KEY);
   const turnstileToken = body.turnstileToken || req.headers?.['x-turnstile-token'];
+
+  if (process.env.NODE_ENV === 'production' && !isTurnstileConfigured) {
+    return res.status(503).json({
+      error: 'خدمة الحماية ضد الروبوتات غير مهيأة حالياً في بيئة الإنتاج.',
+      code: 'TURNSTILE_NOT_CONFIGURED',
+      success: false,
+    });
+  }
 
   if (isTurnstileConfigured) {
     if (!turnstileToken) {
@@ -277,6 +286,8 @@ export default async function handler(req: any, res: any) {
       let subtotal = 0;
       const verifiedOrderItems: any[] = [];
       const stockUpdatesToApply: { ref?: any; prodId: string; newStock?: number; inStock: boolean }[] = [];
+      let legacyProductsModified = false;
+      const legacyProductsCopy = Array.isArray(storeData.products) ? [...storeData.products] : [];
 
       for (const item of items) {
         const rawQty = Number(item.qty);
@@ -315,6 +326,16 @@ export default async function handler(req: any, res: any) {
               newStock: remainingStock,
               inStock: stillInStock,
             });
+          } else {
+            const legacyIdx = legacyProductsCopy.findIndex((p: any) => p.id === item.productId);
+            if (legacyIdx >= 0) {
+              legacyProductsCopy[legacyIdx] = {
+                ...legacyProductsCopy[legacyIdx],
+                stockQuantity: remainingStock,
+                inStock: stillInStock,
+              };
+              legacyProductsModified = true;
+            }
           }
         }
 
@@ -389,8 +410,27 @@ export default async function handler(req: any, res: any) {
           : standardShippingRate === 0);
       const shippingFee = isPickup ? 0 : qualifiesForFreeShipping ? 0 : standardShippingRate;
 
-      // 7. Calculate Grand Total
-      const grandTotal = Math.round((discountedSubtotal + shippingFee) * 100) / 100;
+      // 7. Determine ZATCA compliance type, VAT breakdown, and Grand Total
+      const preVatTotal = Math.round((discountedSubtotal + shippingFee) * 100) / 100;
+      const complianceType: 'non_registered' | 'phase_1' | 'phase_2' =
+        settings.zatcaComplianceType || (settings.vatNumber ? 'phase_1' : 'non_registered');
+
+      let vatAmount = 0;
+      let vatRate = 0;
+      let grandTotal = preVatTotal;
+      if (complianceType !== 'non_registered') {
+        const effectiveRate = Number(settings.vatRate) > 0 ? Number(settings.vatRate) : 0.15;
+        vatRate = effectiveRate;
+        const pricesIncludeVat = settings.pricesIncludeVat ?? true;
+        if (pricesIncludeVat) {
+          const net = Math.round((preVatTotal / (1 + effectiveRate)) * 100) / 100;
+          vatAmount = Math.round((preVatTotal - net) * 100) / 100;
+          grandTotal = preVatTotal;
+        } else {
+          vatAmount = Math.round(preVatTotal * effectiveRate * 100) / 100;
+          grandTotal = Math.round((preVatTotal + vatAmount) * 100) / 100;
+        }
+      }
 
       // 8. Generate Unique Order ID with Collision Check
       let orderId = '';
@@ -429,24 +469,6 @@ export default async function handler(req: any, res: any) {
         .join(', ');
 
       const timestamp = new Date().toISOString();
-
-      // Determine ZATCA compliance type and VAT breakdown
-      const complianceType: 'non_registered' | 'phase_1' | 'phase_2' = 
-        settings.zatcaComplianceType || (settings.vatNumber ? 'phase_1' : 'non_registered');
-
-      let vatAmount = 0;
-      let vatRate = 0;
-      if (complianceType !== 'non_registered') {
-        const effectiveRate = Number(settings.vatRate) > 0 ? Number(settings.vatRate) : 0.15;
-        vatRate = effectiveRate;
-        const pricesIncludeVat = settings.pricesIncludeVat ?? true;
-        if (pricesIncludeVat) {
-          const net = Math.round((grandTotal / (1 + effectiveRate)) * 100) / 100;
-          vatAmount = Math.round((grandTotal - net) * 100) / 100;
-        } else {
-          vatAmount = Math.round(grandTotal * effectiveRate * 100) / 100;
-        }
-      }
 
       const deliveryPin = String(1000 + Math.floor(Math.random() * 9000));
 
@@ -505,7 +527,7 @@ export default async function handler(req: any, res: any) {
         });
       }
 
-      // 11. Persist Stock Decrements
+      // 11. Persist Stock Decrements (subcollection + legacy array fallback)
       for (const update of stockUpdatesToApply) {
         if (update.ref) {
           transaction.update(update.ref, {
@@ -513,6 +535,12 @@ export default async function handler(req: any, res: any) {
             inStock: update.inStock,
           });
         }
+      }
+      if (legacyProductsModified) {
+        transaction.update(storeRef, {
+          products: legacyProductsCopy,
+          updatedAt: timestamp,
+        });
       }
 
       // 12. Persist Minimal Public Tracking Projection (no customer PII)

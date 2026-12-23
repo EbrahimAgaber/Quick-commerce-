@@ -58,16 +58,22 @@ export function normalizeArabicDigits(str: string): string {
 }
 
 /**
- * Platform Owner authorized master email
+ * Platform Owner email hint (configured via env, never hardcoded in client bundle).
+ * Authoritative RBAC is enforced server-side via Firebase Auth custom claim `role: 'platform_owner'`.
  */
-export const PLATFORM_OWNER_EMAIL = 'gaberibra48@gmail.com';
+export const PLATFORM_OWNER_EMAIL = (import.meta.env?.VITE_PLATFORM_OWNER_EMAIL || '').trim();
 
 /**
- * Returns true strictly if the given user/email corresponds to the platform super-owner.
+ * Returns true if the given user corresponds to the platform super-owner via custom claim or configured email.
  */
-export function isPlatformSuperOwner(userOrEmail?: { email?: string | null } | string | null): boolean {
+export function isPlatformSuperOwner(
+  userOrEmail?: { email?: string | null; role?: string | null } | string | null
+): boolean {
   if (!userOrEmail) return false;
+  if (typeof userOrEmail === 'object' && userOrEmail.role === 'platform_owner') {
+    return true;
+  }
   const email = typeof userOrEmail === 'string' ? userOrEmail : userOrEmail.email;
-  if (!email || typeof email !== 'string') return false;
+  if (!email || typeof email !== 'string' || !PLATFORM_OWNER_EMAIL) return false;
   return email.trim().toLowerCase() === PLATFORM_OWNER_EMAIL.toLowerCase();
 }

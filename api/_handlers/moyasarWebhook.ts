@@ -167,15 +167,26 @@ export default async function handler(req: any, res: any) {
     }
 
     // 4. Delegate to shared reconciliation engine (re-fetches from Moyasar, verifies SAR, amount, claims paymentId)
-    const result = await reconcileMoyasarPayment({
-      storeId: realStoreId,
-      orderId,
-      paymentId,
-      rawPayment: paymentData,
-      source: 'webhook',
-    });
+    let result;
+    try {
+      result = await reconcileMoyasarPayment({
+        storeId: realStoreId,
+        orderId,
+        paymentId,
+        rawPayment: paymentData,
+        source: 'webhook',
+      });
+    } catch (reconcileErr) {
+      // Roll back idempotency key on transient/unexpected error so Moyasar retry is not poisoned
+      await idempotencyRef.delete().catch(() => {});
+      throw reconcileErr;
+    }
 
     if (!result.success) {
+      // Release idempotency lock on transient 5xx failures so gateway retries can succeed
+      if ((result.statusCode || 500) >= 500) {
+        await idempotencyRef.delete().catch(() => {});
+      }
       return res.status(result.statusCode || 400).json({
         error: result.error || 'Payment reconciliation failed.',
         success: false,

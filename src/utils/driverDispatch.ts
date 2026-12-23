@@ -7,12 +7,14 @@ export interface DriverDispatchParams {
   driverFee?: number;
   origin?: string;
   storeSlug?: string;
+  dispatchToken?: string;
 }
 
 export function generateDriverWhatsAppMessage(params: DriverDispatchParams): string {
-  const { order, storeSettings, origin = 'https://storelink.sa', storeSlug = '' } = params;
+  const { order, storeSettings, origin = 'https://storelink.sa', storeSlug = '', dispatchToken } = params;
   const targetStore = storeSlug || '';
-  const driverLink = `${origin}/?store=${encodeURIComponent(targetStore)}&driver=${encodeURIComponent(order.id)}`;
+  const tokenQuery = dispatchToken ? `&token=${encodeURIComponent(dispatchToken)}` : '';
+  const driverLink = `${origin}/?store=${encodeURIComponent(targetStore)}&driver=${encodeURIComponent(order.id)}${tokenQuery}`;
 
   const isCOD =
     (order.paymentMethod || '').toLowerCase().includes('cod') ||

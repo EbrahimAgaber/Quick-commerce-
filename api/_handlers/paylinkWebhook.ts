@@ -76,26 +76,29 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ status: 'success', note: 'Order not found, acknowledged' });
     }
 
-    // Verify Paylink webhook secret/header when configured on store or platform env
+    // Verify Paylink webhook secret/header (fail closed in ALL environments when unconfigured)
     const privatePaymentSnap = await db.collection('stores').doc(storeId).collection('private').doc('payment').get();
     const privateData = privatePaymentSnap.exists ? privatePaymentSnap.data() || {} : {};
     const expectedSecret = privateData.paylinkWebhookSecret || process.env.PAYLINK_WEBHOOK_SECRET || '';
 
-    if (expectedSecret) {
-      const authHeader = String(req.headers?.['authorization'] || '');
-      const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-      const providedSecret = String(
-        req.headers?.['x-paylink-secret'] ||
-          req.headers?.['x-webhook-secret'] ||
-          bearerToken ||
-          payload.secret_token ||
-          ''
-      ).trim();
+    if (!expectedSecret) {
+      console.error(`Paylink webhook failed closed: No webhook secret configured for store ${storeId}`);
+      return res.status(401).json({ error: 'Paylink webhook secret is not configured. Failing closed.', status: 'error' });
+    }
 
-      if (!providedSecret || !safeTimingEqual(providedSecret, expectedSecret)) {
-        console.warn(`Paylink webhook unauthorized secret mismatch for store ${storeId}`);
-        return res.status(401).json({ error: 'Invalid or missing Paylink webhook secret.', status: 'error' });
-      }
+    const authHeader = String(req.headers?.['authorization'] || '');
+    const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const providedSecret = String(
+      req.headers?.['x-paylink-secret'] ||
+        req.headers?.['x-webhook-secret'] ||
+        bearerToken ||
+        payload.secret_token ||
+        ''
+    ).trim();
+
+    if (!providedSecret || !safeTimingEqual(providedSecret, expectedSecret)) {
+      console.warn(`Paylink webhook unauthorized secret mismatch for store ${storeId}`);
+      return res.status(401).json({ error: 'Invalid or missing Paylink webhook secret.', status: 'error' });
     }
 
     // Atomic Idempotency Check to prevent duplicate webhook processing
@@ -131,12 +134,27 @@ export default async function handler(req: any, res: any) {
     }
 
     // Reconcile transaction authoritatively with Paylink server
-    await reconcilePaylinkPayment({
-      storeId,
-      orderId: merchantOrderNumber,
-      transactionNo,
-      source: 'webhook',
-    });
+    let reconcileRes: any;
+    try {
+      reconcileRes = await reconcilePaylinkPayment({
+        storeId,
+        orderId: merchantOrderNumber,
+        transactionNo,
+        source: 'webhook',
+      });
+    } catch (reconcileErr) {
+      // Roll back idempotency key on transient/unexpected failure so Paylink retry is not poisoned
+      await idempotencyRef.delete().catch(() => {});
+      throw reconcileErr;
+    }
+
+    if (reconcileRes && !reconcileRes.success && (reconcileRes.statusCode || 500) >= 500) {
+      await idempotencyRef.delete().catch(() => {});
+      return res.status(reconcileRes.statusCode || 502).json({
+        error: reconcileRes.error || 'Paylink reconciliation failed transiently.',
+        status: 'error',
+      });
+    }
 
     return res.status(200).json({ status: 'success' });
   } catch (err: any) {

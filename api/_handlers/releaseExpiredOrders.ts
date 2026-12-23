@@ -29,65 +29,63 @@ export default async function handler(req: any, res: any) {
   const expiryCutoffTime = new Date(Date.now() - expiryMinutes * 60 * 1000).toISOString();
 
   const db = getAdminFirestore();
+  const maxBatchSize = Math.min(500, Math.max(10, Number(process.env.EXPIRED_ORDERS_BATCH_LIMIT) || 200));
 
   try {
-    // Query orders in collectionGroup that are Pending Payment and older than cutoff
-    // Note: status 'Pending Payment' / 'Received' (with paymentMethod card/apple_pay/stc_pay and paymentStatus pending_payment)
-    const storesSnap = await db.collection('stores').get();
+    // Indexed collectionGroup query: scans ONLY unpaid 'Pending Payment' orders older than cutoff
+    // Requires COLLECTION_GROUP composite index on orders (status ASC, timestamp ASC) in firestore.indexes.json
+    const pendingOrdersSnap = await db
+      .collectionGroup('orders')
+      .where('status', '==', 'Pending Payment')
+      .where('timestamp', '<=', expiryCutoffTime)
+      .limit(maxBatchSize)
+      .get();
+
     const expiredOrdersSummary: { storeId: string; orderId: string; status: string }[] = [];
 
-    for (const storeDoc of storesSnap.docs) {
-      const storeId = storeDoc.id;
-      const ordersCol = storeDoc.ref.collection('orders');
+    for (const orderDoc of pendingOrdersSnap.docs) {
+      const orderData = orderDoc.data() || {};
+      const parentStoreRef = orderDoc.ref.parent.parent;
+      const storeId = orderData.storeId || parentStoreRef?.id || '';
+      if (!storeId) continue;
 
-      // Query unpaid pending online orders older than cutoff
-      const pendingOrdersSnap = await ordersCol
-        .where('timestamp', '<=', expiryCutoffTime)
-        .get();
+      const isOnlinePayment = ['card', 'apple_pay', 'stc_pay'].includes(orderData.paymentMethod);
+      const isNotPaid = orderData.status !== 'Paid' && orderData.paymentStatus !== 'paid';
 
-      for (const orderDoc of pendingOrdersSnap.docs) {
-        const orderData = orderDoc.data() || {};
-        const isOnlinePayment = ['card', 'apple_pay', 'stc_pay'].includes(orderData.paymentMethod);
-        const isPending =
-          orderData.status === 'Received' ||
-          orderData.status === 'In Progress' ||
-          orderData.status === 'Pending Payment';
-        const isNotPaid = orderData.status !== 'Paid' && orderData.paymentStatus !== 'paid';
+      if (isOnlinePayment && isNotPaid && !orderData.stockReleased) {
+        const orderId = orderDoc.id;
+        const nowIso = new Date().toISOString();
 
-        if (isOnlinePayment && isPending && isNotPaid && !orderData.stockReleased) {
-          const orderId = orderDoc.id;
-          const nowIso = new Date().toISOString();
+        // Mark expired and release stock idempotently
+        await releaseOrderStock(storeId, orderId, 'order_expired_unpaid');
 
-          // Mark expired and release stock
-          await releaseOrderStock(storeId, orderId, 'order_expired_unpaid');
+        await orderDoc.ref.update({
+          status: 'Expired',
+          paymentStatus: 'expired',
+          trackingNotes: `تم إلغاء الطلب تلقائياً لانتهاء مهلة الدفع الإلكتروني (${expiryMinutes} دقيقة).`,
+          updatedAt: nowIso,
+        });
 
-          await orderDoc.ref.update({
+        // Sync tracking projection
+        const trackingRef = db.collection('tracking').doc(orderId);
+        await trackingRef.set(
+          {
             status: 'Expired',
-            paymentStatus: 'expired',
-            trackingNotes: 'تم إلغاء الطلب تلقائياً لانتهاء مهلة الدفع الإلكتروني (30 دقيقة).',
+            paymentStatus: 'Expired',
+            trackingNotes: `تم إلغاء الطلب تلقائياً لانتهاء مهلة الدفع الإلكتروني (${expiryMinutes} دقيقة).`,
             updatedAt: nowIso,
-          });
+          },
+          { merge: true }
+        );
 
-          // Sync tracking projection
-          const trackingRef = db.collection('tracking').doc(orderId);
-          await trackingRef.set(
-            {
-              status: 'Expired',
-              paymentStatus: 'Expired',
-              trackingNotes: 'تم إلغاء الطلب تلقائياً لانتهاء مهلة الدفع الإلكتروني (30 دقيقة).',
-              updatedAt: nowIso,
-            },
-            { merge: true }
-          );
-
-          expiredOrdersSummary.push({ storeId, orderId, status: 'Expired' });
-        }
+        expiredOrdersSummary.push({ storeId, orderId, status: 'Expired' });
       }
     }
 
     return res.status(200).json({
       success: true,
       expiryMinutes,
+      scannedCount: pendingOrdersSnap.docs.length,
       expiredOrdersCount: expiredOrdersSummary.length,
       expiredOrders: expiredOrdersSummary,
     });

@@ -8,11 +8,11 @@ describe('Firestore Rules Security Matrix (Phase 1)', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
   describe('1. Orders Collection Validation & Security', () => {
-    it('validates client direct creation of orders via isValidNewOrder schema', () => {
+    it('denies direct client creation of orders (server-authoritative via /api/createOrder)', () => {
       const match = rules.match(/match \/orders\/\{orderId\}[\s\S]*?\}/);
       expect(match).not.toBeNull();
       const block = match![0];
-      expect(block).toContain('isValidNewOrder');
+      expect(block).toContain('allow create: if false;');
     });
 
     it('denies order deletion across all roles', () => {
@@ -39,12 +39,12 @@ describe('Firestore Rules Security Matrix (Phase 1)', () => {
   });
 
   describe('2. Tracking Projection Security', () => {
-    it('protects tracking projection listing and enforces validated writes', () => {
+    it('protects tracking projection listing and denies direct client creation', () => {
       const match = rules.match(/match \/tracking\/\{orderId\}[\s\S]*?\}/);
       expect(match).not.toBeNull();
       const block = match![0];
       expect(block).toContain('allow list: if false;');
-      expect(block).toContain('allow create: if isValidId(orderId)');
+      expect(block).toContain('allow create: if false;');
     });
   });
 
@@ -91,11 +91,12 @@ describe('Firestore Rules Security Matrix (Phase 1)', () => {
   });
 
   describe('5. Delivery Captains Matrix', () => {
-    it('restricts listing captains to platform owner only', () => {
+    it('restricts captain listing to platform owner or active captains and binds create to auth.uid', () => {
       const match = rules.match(/match \/captains\/\{captainId\}[\s\S]*?\}/);
       expect(match).not.toBeNull();
       const block = match![0];
-      expect(block).toContain('allow list: if isPlatformOwner();');
+      expect(block).toContain("allow list: if isPlatformOwner() || (isSignedIn() && resource.data.status == 'active');");
+      expect(block).toContain('request.auth.uid == captainId');
       expect(block).toContain("request.resource.data.status == 'pending_activation'");
     });
   });

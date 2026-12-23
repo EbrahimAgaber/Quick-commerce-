@@ -48,7 +48,7 @@ export const MerchantCaptainsDirectory: React.FC<MerchantCaptainsDirectoryProps>
   const loadCaptains = async () => {
     setIsLoading(true);
     try {
-      await CaptainService.fetchCaptainsFromCloud();
+      await CaptainService.fetchCaptainsFromCloud({ isPlatformOwner });
     } catch {
       // Graceful offline fallback
     }

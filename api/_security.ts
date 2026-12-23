@@ -394,7 +394,76 @@ export function verifyWebhookSignature(
     .update(`${timestamp}.${payload}`)
     .digest('hex');
 
-  return crypto.timingSafeEqual(Buffer.from(receivedSig), Buffer.from(expectedSig));
+  const bufReceived = Buffer.from(receivedSig, 'utf8');
+  const bufExpected = Buffer.from(expectedSig, 'utf8');
+  if (bufReceived.length !== bufExpected.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(bufReceived, bufExpected);
+}
+
+/**
+ * Resolves the server-side HMAC secret used to sign order-scoped driver dispatch tokens.
+ * Fails closed in production if no signing secret is configured.
+ */
+function resolveDriverDispatchSecret(): string {
+  const configured =
+    process.env.DRIVER_DISPATCH_SECRET ||
+    process.env.WEBHOOK_SIGNING_SECRET ||
+    process.env.CRON_SECRET ||
+    '';
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') return '';
+  return 'dev-local-driver-dispatch-secret';
+}
+
+/**
+ * Generates a short-lived HMAC-SHA256 signed token scoped to a single (storeId, orderId) pair
+ * so delivery drivers can update order status via 1-tap WhatsApp links without unauthenticated spoofing.
+ */
+export function generateDriverDispatchToken(
+  storeId: string,
+  orderId: string,
+  ttlMs: number = 72 * 60 * 60 * 1000
+): string | null {
+  const secret = resolveDriverDispatchSecret();
+  if (!secret) return null;
+  const expiresAt = Date.now() + ttlMs;
+  const payload = `${storeId}:${orderId.toUpperCase()}:${expiresAt}`;
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  return `${expiresAt}.${sig}`;
+}
+
+/**
+ * Verifies an order-scoped HMAC-SHA256 driver dispatch token using constant-time comparison.
+ */
+export function verifyDriverDispatchToken(
+  token: string,
+  storeId: string,
+  orderId: string
+): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const secret = resolveDriverDispatchSecret();
+  if (!secret) return false;
+
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return false;
+
+  const expiresAt = Number(token.slice(0, dotIdx));
+  const providedSig = token.slice(dotIdx + 1);
+  if (!Number.isFinite(expiresAt) || Date.now() > expiresAt || !providedSig) {
+    return false;
+  }
+
+  const payload = `${storeId}:${orderId.toUpperCase()}:${expiresAt}`;
+  const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+  const bufA = Buffer.from(providedSig, 'utf8');
+  const bufB = Buffer.from(expectedSig, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 /**

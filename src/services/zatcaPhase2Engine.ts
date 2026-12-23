@@ -1,14 +1,22 @@
 /**
- * ZATCA FATOORA Phase 2 E-Invoicing Engine
- * 
- * Implements:
- * 1. Rule [KSA-25] Genesis Previous Invoice Hash (PIH) computation.
- * 2. Cryptographic Hash Chaining (SHA-256).
- * 3. UBL 2.1 XML canonical invoice serialization.
- * 4. Tag 9 ASN.1 DER ECDSA digital signature encoding.
+ * ZATCA FATOORA Phase 2 E-Invoicing Engine (NON-CERTIFIED PREVIEW / EXPERIMENTAL)
+ *
+ * WARNING: Not yet certified for live ZATCA FATOORA Phase 2 clearance/reporting.
+ * Production Saudi VAT merchants should use ZATCA Phase 1 (Simplified QR) until
+ * full secp256k1 CSID onboarding, C14N11 XML canonicalization, and FATOORA API
+ * clearance are integrated and certified.
  */
 
 import * as crypto from 'crypto';
+
+function escapeXml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
 // ZATCA Rule [KSA-25] Genesis PIH: SHA-256 hash of an empty/zeroed initial byte array encoded in Base64
 // Standard value mandated by ZATCA for the very first invoice in an EGS device series:
@@ -50,6 +58,7 @@ export interface ZatcaPhase2StampedInvoice {
   publicKey: string;
   qrCodeBase64: string;
   ublXml: string;
+  certificationStatus?: 'NON_CERTIFIED_PREVIEW';
 }
 
 export class ZatcaPhase2Engine {
@@ -73,7 +82,7 @@ export class ZatcaPhase2Engine {
             <cbc:RoundingAmount currencyID="SAR">${(item.unitPrice * item.quantity * (1 + item.vatRate)).toFixed(2)}</cbc:RoundingAmount>
         </cac:TaxTotal>
         <cac:Item>
-            <cbc:Name>${item.name}</cbc:Name>
+            <cbc:Name>${escapeXml(item.name)}</cbc:Name>
             <cac:ClassifiedTaxCategory>
                 <cbc:ID>S</cbc:ID>
                 <cbc:Percent>15.00</cbc:Percent>
@@ -94,41 +103,41 @@ export class ZatcaPhase2Engine {
          xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
          xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
     <cbc:ProfileID>reporting:1.0</cbc:ProfileID>
-    <cbc:ID>${input.invoiceNumber}</cbc:ID>
-    <cbc:UUID>${input.uuid}</cbc:UUID>
-    <cbc:IssueDate>${input.issueDate}</cbc:IssueDate>
-    <cbc:IssueTime>${input.issueTime}</cbc:IssueTime>
+    <cbc:ID>${escapeXml(input.invoiceNumber)}</cbc:ID>
+    <cbc:UUID>${escapeXml(input.uuid)}</cbc:UUID>
+    <cbc:IssueDate>${escapeXml(input.issueDate)}</cbc:IssueDate>
+    <cbc:IssueTime>${escapeXml(input.issueTime)}</cbc:IssueTime>
     <cbc:InvoiceTypeCode name="0200000">388</cbc:InvoiceTypeCode>
     <cbc:DocumentCurrencyCode>SAR</cbc:DocumentCurrencyCode>
     <cbc:TaxCurrencyCode>SAR</cbc:TaxCurrencyCode>
     <cac:AdditionalDocumentReference>
         <cbc:ID>PIH</cbc:ID>
         <cac:Attachment>
-            <cbc:EmbeddedDocumentBinaryObject mimeCode="text/plain">${pih}</cbc:EmbeddedDocumentBinaryObject>
+            <cbc:EmbeddedDocumentBinaryObject mimeCode="text/plain">${escapeXml(pih)}</cbc:EmbeddedDocumentBinaryObject>
         </cac:Attachment>
     </cac:AdditionalDocumentReference>
     <cac:AccountingSupplierParty>
         <cac:Party>
             <cac:PartyIdentification>
-                <cbc:ID schemeID="CRN">${input.sellerCrn || input.sellerVatNumber.slice(0, 10) || '1010000000'}</cbc:ID>
+                <cbc:ID schemeID="CRN">${escapeXml(input.sellerCrn || input.sellerVatNumber.slice(0, 10) || '1010000000')}</cbc:ID>
             </cac:PartyIdentification>
             <cac:PostalAddress>
-                <cbc:StreetName>${input.sellerAddress.street}</cbc:StreetName>
-                <cbc:BuildingNumber>${input.sellerAddress.buildingNumber}</cbc:BuildingNumber>
-                <cbc:CityName>${input.sellerAddress.city}</cbc:CityName>
-                <cbc:PostalZone>${input.sellerAddress.postalCode}</cbc:PostalZone>
+                <cbc:StreetName>${escapeXml(input.sellerAddress.street)}</cbc:StreetName>
+                <cbc:BuildingNumber>${escapeXml(input.sellerAddress.buildingNumber)}</cbc:BuildingNumber>
+                <cbc:CityName>${escapeXml(input.sellerAddress.city)}</cbc:CityName>
+                <cbc:PostalZone>${escapeXml(input.sellerAddress.postalCode)}</cbc:PostalZone>
                 <cac:Country>
                     <cbc:IdentificationCode>SA</cbc:IdentificationCode>
                 </cac:Country>
             </cac:PostalAddress>
             <cac:PartyTaxScheme>
-                <cbc:CompanyID>${input.sellerVatNumber}</cbc:CompanyID>
+                <cbc:CompanyID>${escapeXml(input.sellerVatNumber)}</cbc:CompanyID>
                 <cac:TaxScheme>
                     <cbc:ID>VAT</cbc:ID>
                 </cac:TaxScheme>
             </cac:PartyTaxScheme>
             <cac:PartyLegalEntity>
-                <cbc:RegistrationName>${input.sellerName}</cbc:RegistrationName>
+                <cbc:RegistrationName>${escapeXml(input.sellerName)}</cbc:RegistrationName>
             </cac:PartyLegalEntity>
         </cac:Party>
     </cac:AccountingSupplierParty>
@@ -218,6 +227,7 @@ export class ZatcaPhase2Engine {
       publicKey,
       qrCodeBase64,
       ublXml,
+      certificationStatus: 'NON_CERTIFIED_PREVIEW',
     };
   }
 

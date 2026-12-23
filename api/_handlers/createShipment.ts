@@ -93,7 +93,7 @@ export default async function handler(req: any, res: any) {
     } else if (chosenProvider === 'aramex') {
       const accNo = carrierSecrets.aramexAccountNumber || process.env.ARAMEX_ACCOUNT_NUMBER || '';
       const pwd = carrierSecrets.aramexPassword || process.env.ARAMEX_PASSWORD || '';
-      carrierInstance = new AramexCarrierProvider(accNo, pwd, true);
+      carrierInstance = new AramexCarrierProvider(accNo, pwd, !(accNo && pwd));
     } else if (chosenProvider === 'mock') {
       carrierInstance = new MockCarrierProvider();
     } else {
