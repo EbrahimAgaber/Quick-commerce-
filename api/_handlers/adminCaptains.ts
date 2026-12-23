@@ -273,6 +273,12 @@ export default async function handler(req: any, res: any) {
       if (typeof body.name === 'string' && body.name.trim().length >= 2) {
         updates.name = body.name.trim();
       }
+      if (typeof body.phone === 'string' && body.phone.trim()) {
+        const cleanPhone = normalizeArabicDigits(body.phone).replace(/\D/g, '');
+        if (cleanPhone.length >= 8 && cleanPhone.length <= 20) {
+          updates.phone = cleanPhone;
+        }
+      }
       if (typeof body.city === 'string' && body.city.trim()) {
         updates.city = body.city.trim();
       }
@@ -314,7 +320,12 @@ export default async function handler(req: any, res: any) {
       const docRef = captainsCol.doc(captainId);
       const snap = await docRef.get();
       if (!snap.exists) {
-        return res.status(404).json({ error: 'الكابتن غير موجود.', success: false });
+        // Idempotent DELETE: if already absent in Firestore (e.g. legacy localStorage ghost), succeed cleanly
+        return res.status(200).json({
+          success: true,
+          deletedId: captainId,
+          alreadyDeleted: true,
+        });
       }
 
       await docRef.delete();
@@ -325,8 +336,27 @@ export default async function handler(req: any, res: any) {
       });
     }
 
+    if (action === 'bulk_delete') {
+      const rawIds = Array.isArray(body.captainIds) ? body.captainIds : [];
+      const ids: string[] = Array.from(
+        new Set<string>(rawIds.map((id: any) => String(id || '').trim()).filter(Boolean))
+      ).slice(0, 100);
+
+      if (ids.length === 0) {
+        return res.status(400).json({ error: 'يرجى تحديد كابتن واحد على الأقل للحذف.', success: false });
+      }
+
+      await Promise.all(ids.map((id) => captainsCol.doc(id).delete().catch(() => {})));
+
+      return res.status(200).json({
+        success: true,
+        deletedIds: ids,
+        deletedCount: ids.length,
+      });
+    }
+
     return res.status(400).json({
-      error: `Unsupported action "${action}". Use register, activate, update, or delete.`,
+      error: `Unsupported action "${action}". Use register, activate, update, delete, or bulk_delete.`,
       success: false,
     });
   } catch (err: any) {

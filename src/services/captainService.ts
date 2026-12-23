@@ -67,26 +67,19 @@ export class CaptainService {
         ? captainsCol
         : query(captainsCol, where('status', '==', 'active'));
       const snap = await getDocs(targetQuery);
-      if (!snap.empty) {
-        const cloudList: DeliveryCaptain[] = [];
-        snap.forEach((d) => {
-          const data = d.data() as DeliveryCaptain;
-          if (data && data.id) {
-            cloudList.push(data);
-          }
-        });
+      const cloudList: DeliveryCaptain[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as DeliveryCaptain;
+        if (data && (data.id || d.id)) {
+          cloudList.push({ ...data, id: data.id || d.id });
+        }
+      });
 
-        // Merge cloud with local
-        const mergedMap = new Map<string, DeliveryCaptain>();
-        localList.forEach((c) => mergedMap.set(c.id, c));
-        cloudList.forEach((c) => mergedMap.set(c.id, c));
-        const merged = Array.from(mergedMap.values());
-
-        this.cachedCaptains = merged;
-        this.saveAllCaptains(merged);
-        this.hasFetchedCloud = true;
-        return merged;
-      }
+      // Cloud Firestore is the single source of truth: strictly replace local cache so deleted/seeded ghosts never reappear
+      this.cachedCaptains = cloudList;
+      this.saveAllCaptains(cloudList);
+      this.hasFetchedCloud = true;
+      return cloudList;
     } catch (err) {
       console.warn('Firestore captains fetch notice:', err);
     }
@@ -524,7 +517,8 @@ export class CaptainService {
   }
 
   /**
-   * Platform Owner API: Fetch all captains across all statuses via Admin SDK
+   * Platform Owner API: Fetch all captains across all statuses via Admin SDK.
+   * Server is the single source of truth — never falls back to stale localStorage ghosts.
    */
   static async ownerFetchAllCaptains(): Promise<{
     success: boolean;
@@ -536,13 +530,13 @@ export class CaptainService {
       const res = await fetch(apiUrl('/api/admin/captains'), { method: 'GET', headers });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        return { success: false, captains: this.getAllCaptains(), error: data.error || 'تعذر تحميل قائمة الكباتن.' };
+        return { success: false, captains: [], error: data.error || 'تعذر تحميل قائمة الكباتن من الخادم.' };
       }
       const list: DeliveryCaptain[] = Array.isArray(data.captains) ? data.captains : [];
       this.saveAllCaptains(list);
       return { success: true, captains: list };
     } catch (err: any) {
-      return { success: false, captains: this.getAllCaptains(), error: err?.message || 'تعذر الاتصال بالخادم.' };
+      return { success: false, captains: [], error: err?.message || 'تعذر الاتصال بالخادم.' };
     }
   }
 
@@ -629,11 +623,11 @@ export class CaptainService {
   }
 
   /**
-   * Platform Owner API: Update captain fee, code, city, vehicle, or status (active/suspended)
+   * Platform Owner API: Update captain details, fee, code, or status (active/suspended)
    */
   static async ownerUpdateCaptain(
     captainId: string,
-    updates: Partial<Pick<DeliveryCaptain, 'name' | 'city' | 'vehicleType' | 'platformFeePercent' | 'activationCode' | 'status'>>
+    updates: Partial<Pick<DeliveryCaptain, 'name' | 'phone' | 'city' | 'vehicleType' | 'platformFeePercent' | 'activationCode' | 'status'>>
   ): Promise<{ success: boolean; captain?: DeliveryCaptain; whatsAppUrl?: string; error?: string }> {
     try {
       const headers = await this.getOwnerAuthHeaders();
@@ -655,7 +649,7 @@ export class CaptainService {
   }
 
   /**
-   * Platform Owner API: Permanently delete a captain from Firestore and local cache
+   * Platform Owner API: Permanently delete a captain from Firestore and local cache (idempotent)
    */
   static async ownerDeleteCaptain(captainId: string): Promise<{ success: boolean; error?: string }> {
     try {
@@ -666,12 +660,37 @@ export class CaptainService {
         body: JSON.stringify({ action: 'delete', captainId }),
       });
       const data = await res.json();
-      if (!res.ok || !data.success) {
+      if (!res.ok && res.status !== 404) {
         return { success: false, error: data.error || 'فشل حذف الكابتن.' };
       }
       const all = this.getAllCaptains().filter((c) => c.id !== captainId);
       this.saveAllCaptains(all);
       return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+    }
+  }
+
+  /**
+   * Platform Owner API: Bulk delete multiple captains in a single request
+   */
+  static async ownerBulkDeleteCaptains(captainIds: string[]): Promise<{ success: boolean; deletedCount?: number; error?: string }> {
+    if (!captainIds.length) return { success: true, deletedCount: 0 };
+    try {
+      const headers = await this.getOwnerAuthHeaders();
+      const res = await fetch(apiUrl('/api/admin/captains'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'bulk_delete', captainIds }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'فشل الحذف الجماعي.' };
+      }
+      const idSet = new Set(captainIds);
+      const all = this.getAllCaptains().filter((c) => !idSet.has(c.id));
+      this.saveAllCaptains(all);
+      return { success: true, deletedCount: data.deletedCount ?? captainIds.length };
     } catch (err: any) {
       return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
     }

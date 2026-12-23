@@ -207,5 +207,34 @@ describe('Platform Owner Exclusive Driver Management API (/api/admin/captains)',
     expect(delRes.statusCode).toBe(200);
     expect(delRes.body.deletedId).toBe(captainId);
     expect(mockCaptainsStore.has(captainId)).toBe(false);
+
+    // 7. Idempotent delete on already-missing/ghost captain returns 200 (never blocks cleanup)
+    const ghostDelRes = createMockRes();
+    await adminCaptainsHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer owner_tok' },
+        body: { action: 'delete', captainId: 'legacy_seeded_ghost_1' },
+      },
+      ghostDelRes
+    );
+    expect(ghostDelRes.statusCode).toBe(200);
+    expect(ghostDelRes.body.alreadyDeleted).toBe(true);
+
+    // 8. Bulk delete multiple seeded/test drivers in one request
+    mockCaptainsStore.set('seed_1', { id: 'seed_1', name: 'Seed 1', phone: '0500000001' });
+    mockCaptainsStore.set('seed_2', { id: 'seed_2', name: 'Seed 2', phone: '0500000002' });
+    const bulkRes = createMockRes();
+    await adminCaptainsHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer owner_tok' },
+        body: { action: 'bulk_delete', captainIds: ['seed_1', 'seed_2'] },
+      },
+      bulkRes
+    );
+    expect(bulkRes.statusCode).toBe(200);
+    expect(bulkRes.body.deletedCount).toBe(2);
+    expect(mockCaptainsStore.size).toBe(0);
   });
 });
