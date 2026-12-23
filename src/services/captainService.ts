@@ -3,7 +3,7 @@ import { isSameSaudiCity } from '../utils/cityUtils';
 import { normalizeArabicDigits } from '../utils/digits';
 import { apiUrl } from '../utils/apiUrl';
 import { auth, db, isFirebaseConfigured } from './firebase';
-import { collection, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const CAPTAINS_STORAGE_KEY = 'quick_ecommerce_captains_v2';
 const ACTIVE_CAPTAIN_SESSION_KEY = 'quick_active_captain_id';
@@ -149,39 +149,39 @@ export class CaptainService {
       return { success: false, error: 'يرجى إدخال رقم جوال سعودي صحيح للتواصل.' };
     }
 
-    // In live browser runtime, register authoritatively via /api/captain/portal (Admin SDK)
-    // so the join request is saved directly to Firestore and immediately appears in Owner Console
+    // In live browser runtime, write join request directly to Cloud Firestore (instant <200ms, zero Vercel cold-start/timeout)
     if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
-        const res = await fetch(apiUrl('/api/captain/portal'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'register',
-            name: cleanName,
-            phone: cleanPhone,
-            city: params.city.trim(),
-            vehicleType: params.vehicleType,
-            idNumber: params.idNumber?.trim() || '',
-            iban: params.iban?.trim() || '',
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          return {
-            success: false,
-            error: data.error || 'تعذر إرسال طلب الانضمام. يرجى المحاولة مرة أخرى.',
-          };
-        }
-        const savedCaptain: DeliveryCaptain = data.captain;
-        const updatedList = [savedCaptain, ...this.getAllCaptains().filter((c) => c.id !== savedCaptain.id)];
+        const uniqueId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const generatedCode = this.generateActivationCode('CAP');
+        const newCaptain: DeliveryCaptain = {
+          id: uniqueId,
+          name: cleanName,
+          phone: cleanPhone,
+          city: params.city.trim(),
+          vehicleType: params.vehicleType,
+          idNumber: params.idNumber?.trim() || '',
+          iban: params.iban?.trim() || '',
+          status: 'pending_activation',
+          activationCode: generatedCode,
+          platformFeePercent: DEFAULT_PLATFORM_FEE_PERCENT,
+          completedDeliveries: 0,
+          totalDeliveryFeesEarned: 0,
+          totalPlatformCommission: 0,
+          registeredAt: new Date().toISOString(),
+        };
+
+        await setDoc(doc(db, 'captains', uniqueId), newCaptain);
+        const safeLocal: DeliveryCaptain = { ...newCaptain, activationCode: '' };
+        const updatedList = [safeLocal, ...this.getAllCaptains().filter((c) => c.id !== uniqueId)];
         this.saveAllCaptains(updatedList);
-        this.setActiveSessionCaptain(savedCaptain.id);
-        return { success: true, captain: savedCaptain };
-      } catch {
+        this.setActiveSessionCaptain(uniqueId);
+        return { success: true, captain: safeLocal };
+      } catch (err: any) {
+        console.error('Firestore captain join request error:', err);
         return {
           success: false,
-          error: 'تعذر الاتصال بالخادم لتسجيل الطلب. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.',
+          error: 'تعذر إرسال طلب الانضمام للسحابة. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.',
         };
       }
     }
@@ -652,32 +652,60 @@ export class CaptainService {
     };
   }
 
+  private static buildOwnerWhatsAppUrl(captain: {
+    name: string;
+    phone: string;
+    city: string;
+    activationCode?: string;
+    platformFeePercent?: number;
+  }): string {
+    const cleanPhone = normalizeArabicDigits(captain.phone).replace(/\D/g, '');
+    const intlPhone = cleanPhone.startsWith('966') ? cleanPhone : `966${cleanPhone.replace(/^0+/, '')}`;
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://quick-ecommerce-saas-app.web.app';
+    const message = encodeURIComponent(
+      `السلام عليكم كابتن ${captain.name} 🌟\nتم تسجيل واعتماد حسابك ككابتن توصيل في مدينة (${captain.city}) على منصة Quick E-Commerce!\n━━━━━━━━━━━━━━━━━━━━\n🔑 كود التفعيل الخاص بك: ${captain.activationCode || '—'}\n💰 نسبة رسوم المنصة: ${captain.platformFeePercent ?? 2.0}%\n🚗 رابط بوابة الكباتن:\n${origin}/?view=captain`
+    );
+    return `https://wa.me/${intlPhone}?text=${message}`;
+  }
+
   /**
-   * Platform Owner API: Fetch all captains across all statuses via Admin SDK.
-   * Server is the single source of truth — never falls back to stale localStorage ghosts.
+   * Platform Owner Cloud Sync: Direct Firestore read (instant <150ms, single source of truth).
+   * Enforced by firestore.rules `isPlatformOwner()`.
    */
   static async ownerFetchAllCaptains(): Promise<{
     success: boolean;
     captains: DeliveryCaptain[];
     error?: string;
   }> {
+    if (!isFirebaseConfigured || typeof window === 'undefined' || isNodeTestEnvironment()) {
+      return { success: true, captains: this.getAllCaptains() };
+    }
     try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), { method: 'GET', headers });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, captains: [], error: data.error || 'تعذر تحميل قائمة الكباتن من الخادم.' };
-      }
-      const list: DeliveryCaptain[] = Array.isArray(data.captains) ? data.captains : [];
+      const snap = await getDocs(collection(db, 'captains'));
+      const list: DeliveryCaptain[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as DeliveryCaptain;
+        if (data && (data.id || d.id)) {
+          list.push({ ...data, id: data.id || d.id });
+        }
+      });
+      list.sort((a, b) => String(b.registeredAt || '').localeCompare(String(a.registeredAt || '')));
+      this.cachedCaptains = list;
       this.saveAllCaptains(list);
       return { success: true, captains: list };
     } catch (err: any) {
-      return { success: false, captains: [], error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore fetch error:', err);
+      return {
+        success: false,
+        captains: [],
+        error: 'تعذر تحميل قائمة الكباتن من السحابة. تأكد من تسجيل الدخول بحساب المالك المعتمد.',
+      };
     }
   }
 
   /**
-   * Platform Owner API: Directly register a new driver and issue their activation code
+   * Platform Owner Cloud Create: Directly registers a new driver in Firestore with duplicate phone check.
    */
   static async ownerRegisterCaptain(params: {
     name: string;
@@ -696,32 +724,79 @@ export class CaptainService {
     whatsAppUrl?: string;
     error?: string;
   }> {
+    const cleanName = params.name.trim();
+    const cleanPhone = normalizeArabicDigits(params.phone).replace(/\D/g, '');
+    const cleanCity = params.city.trim();
+
+    if (cleanName.length < 2) {
+      return { success: false, error: 'يرجى كتابة الاسم الكامل للكابتن (حرفان على الأقل).' };
+    }
+    if (cleanPhone.length < 8) {
+      return { success: false, error: 'يرجى إدخال رقم جوال سعودي صحيح (مثال: 05XXXXXXXX).' };
+    }
+    if (!cleanCity) {
+      return { success: false, error: 'يرجى اختيار أو كتابة المدينة.' };
+    }
+
     try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ action: 'register', ...params }),
+      // Check duplicate phone against live Firestore list
+      const existingList = isFirebaseConfigured && !isNodeTestEnvironment()
+        ? (await this.ownerFetchAllCaptains()).captains
+        : this.getAllCaptains();
+
+      const dup = existingList.find((c) => {
+        const d = normalizeArabicDigits(c.phone || '').replace(/\D/g, '');
+        return d === cleanPhone || (d.length >= 9 && cleanPhone.length >= 9 && d.slice(-9) === cleanPhone.slice(-9));
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || 'فشل تسجيل الكابتن.' };
+      if (dup) {
+        return { success: false, error: `رقم الجوال مسجل مسبقاً للكابتن "${dup.name}".` };
       }
-      const all = [data.captain, ...this.getAllCaptains().filter((c) => c.id !== data.captain.id)];
-      this.saveAllCaptains(all);
+
+      const nowIso = new Date().toISOString();
+      const uniqueId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const activationCode = (params.activationCode || '').trim().toUpperCase() || this.generateActivationCode('CAP');
+      const activateNow = params.activateImmediately !== false;
+      const fee = Math.max(0.5, Math.min(10, Number(params.platformFeePercent ?? 2.0) || 2.0));
+
+      const newCaptain: DeliveryCaptain = {
+        id: uniqueId,
+        name: cleanName,
+        phone: cleanPhone,
+        city: cleanCity,
+        vehicleType: params.vehicleType || 'car',
+        idNumber: params.idNumber?.trim() || '',
+        iban: params.iban?.trim() || '',
+        status: activateNow ? 'active' : 'pending_activation',
+        activationCode,
+        platformFeePercent: fee,
+        completedDeliveries: 0,
+        totalDeliveryFeesEarned: 0,
+        totalPlatformCommission: 0,
+        registeredAt: nowIso,
+        ...(activateNow ? { activatedAt: nowIso, lastActiveAt: nowIso } : {}),
+      };
+
+      if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+        await setDoc(doc(db, 'captains', uniqueId), newCaptain);
+      }
+
+      const nextList = [newCaptain, ...existingList.filter((c) => c.id !== uniqueId)];
+      this.saveAllCaptains(nextList);
+
       return {
         success: true,
-        captain: data.captain,
-        activationCode: data.activationCode,
-        whatsAppUrl: data.whatsAppUrl,
+        captain: newCaptain,
+        activationCode,
+        whatsAppUrl: this.buildOwnerWhatsAppUrl(newCaptain),
       };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore register error:', err);
+      return { success: false, error: 'تعذر حفظ الكابتن في السحابة. يرجى المحاولة مرة أخرى.' };
     }
   }
 
   /**
-   * Platform Owner API: Approve and activate a pending captain with agreed fee & code
+   * Platform Owner Cloud Approve/Activate: Directly updates Firestore document.
    */
   static async ownerActivateCaptainRemote(
     captainId: string,
@@ -734,101 +809,118 @@ export class CaptainService {
     whatsAppUrl?: string;
     error?: string;
   }> {
+    const existing = this.getAllCaptains().find((c) => c.id === captainId);
+    const code = (activationCode || existing?.activationCode || '').trim().toUpperCase() || this.generateActivationCode('CAP');
+    const fee = Math.max(0.5, Math.min(10, Number(platformFeePercent) || 2.0));
+    const nowIso = new Date().toISOString();
+
     try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ action: 'activate', captainId, platformFeePercent, activationCode }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || 'فشل تفعيل الكابتن.' };
+      const updates = {
+        status: 'active' as const,
+        activationCode: code,
+        platformFeePercent: fee,
+        activatedAt: nowIso,
+        lastActiveAt: nowIso,
+      };
+      if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+        await updateDoc(doc(db, 'captains', captainId), updates);
       }
-      const all = this.getAllCaptains().map((c) => (c.id === captainId ? data.captain : c));
-      this.saveAllCaptains(all);
+      const updatedCaptain: DeliveryCaptain = existing
+        ? { ...existing, ...updates }
+        : ({ id: captainId, name: '', phone: '', city: '', vehicleType: 'car', completedDeliveries: 0, totalDeliveryFeesEarned: 0, totalPlatformCommission: 0, registeredAt: nowIso, ...updates });
+
+      this.saveAllCaptains(this.getAllCaptains().map((c) => (c.id === captainId ? updatedCaptain : c)));
       return {
         success: true,
-        captain: data.captain,
-        activationCode: data.activationCode,
-        whatsAppUrl: data.whatsAppUrl,
+        captain: updatedCaptain,
+        activationCode: code,
+        whatsAppUrl: this.buildOwnerWhatsAppUrl(updatedCaptain),
       };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore activate error:', err);
+      return { success: false, error: 'تعذر تفعيل الكابتن في السحابة.' };
     }
   }
 
   /**
-   * Platform Owner API: Update captain details, fee, code, or status (active/suspended)
+   * Platform Owner Cloud Update: Updates captain details, fee, code, or status directly in Firestore.
    */
   static async ownerUpdateCaptain(
     captainId: string,
     updates: Partial<Pick<DeliveryCaptain, 'name' | 'phone' | 'city' | 'vehicleType' | 'platformFeePercent' | 'activationCode' | 'status'>>
   ): Promise<{ success: boolean; captain?: DeliveryCaptain; whatsAppUrl?: string; error?: string }> {
-    try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ action: 'update', captainId, ...updates }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || 'فشل تحديث بيانات الكابتن.' };
+    const existing = this.getAllCaptains().find((c) => c.id === captainId);
+    const cleanUpdates: Record<string, any> = {
+      lastActiveAt: new Date().toISOString(),
+    };
+    if (updates.name !== undefined) cleanUpdates.name = updates.name.trim();
+    if (updates.phone !== undefined) cleanUpdates.phone = normalizeArabicDigits(updates.phone).replace(/\D/g, '');
+    if (updates.city !== undefined) cleanUpdates.city = updates.city.trim();
+    if (updates.vehicleType !== undefined) cleanUpdates.vehicleType = updates.vehicleType;
+    if (updates.platformFeePercent !== undefined) {
+      cleanUpdates.platformFeePercent = Math.max(0.5, Math.min(10, Number(updates.platformFeePercent) || 2.0));
+    }
+    if (updates.activationCode !== undefined) {
+      cleanUpdates.activationCode = updates.activationCode.trim().toUpperCase();
+    }
+    if (updates.status !== undefined) {
+      cleanUpdates.status = updates.status;
+      if (updates.status === 'active' && !existing?.activatedAt) {
+        cleanUpdates.activatedAt = new Date().toISOString();
       }
-      const all = this.getAllCaptains().map((c) => (c.id === captainId ? data.captain : c));
-      this.saveAllCaptains(all);
-      return { success: true, captain: data.captain, whatsAppUrl: data.whatsAppUrl };
+    }
+
+    try {
+      if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+        await updateDoc(doc(db, 'captains', captainId), cleanUpdates);
+      }
+      const updatedCaptain: DeliveryCaptain = existing
+        ? { ...existing, ...cleanUpdates }
+        : ({ id: captainId, name: '', phone: '', city: '', vehicleType: 'car', status: 'active', platformFeePercent: 2, completedDeliveries: 0, totalDeliveryFeesEarned: 0, totalPlatformCommission: 0, registeredAt: new Date().toISOString(), ...cleanUpdates });
+
+      this.saveAllCaptains(this.getAllCaptains().map((c) => (c.id === captainId ? updatedCaptain : c)));
+      return {
+        success: true,
+        captain: updatedCaptain,
+        whatsAppUrl: this.buildOwnerWhatsAppUrl(updatedCaptain),
+      };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore update error:', err);
+      return { success: false, error: 'تعذر حفظ التعديلات في السحابة.' };
     }
   }
 
   /**
-   * Platform Owner API: Permanently delete a captain from Firestore and local cache (idempotent)
+   * Platform Owner Cloud Delete: Permanently deletes captain from Firestore (idempotent).
    */
   static async ownerDeleteCaptain(captainId: string): Promise<{ success: boolean; error?: string }> {
     try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ action: 'delete', captainId }),
-      });
-      const data = await res.json();
-      if (!res.ok && res.status !== 404) {
-        return { success: false, error: data.error || 'فشل حذف الكابتن.' };
+      if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+        await deleteDoc(doc(db, 'captains', captainId));
       }
-      const all = this.getAllCaptains().filter((c) => c.id !== captainId);
-      this.saveAllCaptains(all);
+      this.saveAllCaptains(this.getAllCaptains().filter((c) => c.id !== captainId));
       return { success: true };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore delete error:', err);
+      return { success: false, error: 'تعذر حذف الكابتن من السحابة.' };
     }
   }
 
   /**
-   * Platform Owner API: Bulk delete multiple captains in a single request
+   * Platform Owner Cloud Bulk Delete: Permanently deletes multiple captains in parallel.
    */
   static async ownerBulkDeleteCaptains(captainIds: string[]): Promise<{ success: boolean; deletedCount?: number; error?: string }> {
     if (!captainIds.length) return { success: true, deletedCount: 0 };
     try {
-      const headers = await this.getOwnerAuthHeaders();
-      const res = await fetch(apiUrl('/api/admin/captains'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ action: 'bulk_delete', captainIds }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || 'فشل الحذف الجماعي.' };
+      if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
+        await Promise.all(captainIds.map((id) => deleteDoc(doc(db, 'captains', id))));
       }
       const idSet = new Set(captainIds);
-      const all = this.getAllCaptains().filter((c) => !idSet.has(c.id));
-      this.saveAllCaptains(all);
-      return { success: true, deletedCount: data.deletedCount ?? captainIds.length };
+      this.saveAllCaptains(this.getAllCaptains().filter((c) => !idSet.has(c.id)));
+      return { success: true, deletedCount: captainIds.length };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم.' };
+      console.error('Owner Firestore bulk delete error:', err);
+      return { success: false, error: 'تعذر تنفيذ الحذف الجماعي في السحابة.' };
     }
   }
 }

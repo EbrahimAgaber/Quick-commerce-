@@ -149,19 +149,23 @@ service cloud.firestore {
 
     // Delivery Captains Collection (Dynamic registration, owner activation, delivery stats)
     function isPlatformOwner() {
-      return isSignedIn() && request.auth.token.role == 'platform_owner';
+      return isSignedIn() && (
+        request.auth.token.role == 'platform_owner' ||
+        (request.auth.token.email == 'gaberibra48@gmail.com' && request.auth.token.email_verified == true)
+      );
     }
 
     match /captains/{captainId} {
       allow get: if isPlatformOwner() || (isSignedIn() && request.auth.uid == captainId) || (isSignedIn() && resource.data.status == 'active');
       allow list: if isPlatformOwner() || (isSignedIn() && resource.data.status == 'active');
-      allow create: if isSignedIn() && isValidId(captainId) &&
-                    request.auth.uid == captainId &&
-                    request.resource.data.keys().hasAll(['id', 'name', 'phone', 'city', 'status']) &&
-                    request.resource.data.id == captainId &&
-                    request.resource.data.name is string && request.resource.data.name.size() > 0 &&
-                    request.resource.data.phone is string && request.resource.data.phone.size() >= 8 &&
-                    request.resource.data.status == 'pending_activation';
+      allow create: if isPlatformOwner() ||
+                    (isValidId(captainId) &&
+                     request.resource.data.keys().hasAll(['id', 'name', 'phone', 'city', 'status']) &&
+                     request.resource.data.id == captainId &&
+                     request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 120 &&
+                     request.resource.data.phone is string && request.resource.data.phone.size() >= 8 && request.resource.data.phone.size() <= 20 &&
+                     request.resource.data.city is string && request.resource.data.city.size() > 0 && request.resource.data.city.size() <= 100 &&
+                     request.resource.data.status == 'pending_activation');
       allow update: if isPlatformOwner() ||
                     (isSignedIn() && request.auth.uid == captainId && isValidId(captainId) &&
                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vehicleType', 'city', 'lastActiveAt']));

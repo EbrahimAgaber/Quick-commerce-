@@ -197,12 +197,12 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-stone-950/70 backdrop-blur-xs">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+    <div className="fixed inset-0 z-[120] flex sm:items-center sm:justify-center sm:p-4 bg-stone-950/70 backdrop-blur-xs" dir="rtl">
+      <div className="hidden sm:block fixed inset-0" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl overflow-hidden z-10 border border-stone-200 my-auto flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200">
+      <div className="relative w-full h-[100dvh] sm:h-auto sm:max-h-[86dvh] sm:max-w-xl bg-white sm:rounded-3xl shadow-2xl overflow-hidden z-10 sm:border sm:border-stone-200 flex flex-col">
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-stone-200 bg-stone-900 text-white flex items-center justify-between">
+        <div className="shrink-0 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:p-5 border-b border-stone-200 bg-stone-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
               <Truck className="w-5 h-5" />
