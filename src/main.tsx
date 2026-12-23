@@ -3,6 +3,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { initVersionWatcher } from './utils/versionWatcher.ts';
 import { initCapacitorApp, isNativePlatform } from './utils/capacitor.ts';
+import { initPwaManager } from './utils/pwaManager.ts';
 import './index.css';
 
 // Global Google Maps Platform quota and authFailure listener
@@ -20,9 +21,10 @@ if (typeof window !== 'undefined') {
   };
 }
 
-// Initialize automatic deployment update watcher and chunk self-healing (web only)
+// Initialize automatic deployment update watcher, chunk self-healing, and PWA lifecycle (web only)
 if (!isNativePlatform()) {
   initVersionWatcher();
+  initPwaManager();
 }
 
 // Initialize native Capacitor plugins when running inside Android/iOS shell

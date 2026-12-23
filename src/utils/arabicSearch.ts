@@ -28,22 +28,44 @@ export function normalizeArabicText(text: string): string {
 }
 
 /**
+ * Pre-normalizes an array of searchable fields into a single lowercase/normalized string
+ * so catalog filtering doesn't re-run regexes on every product on every keystroke.
+ */
+export function buildSearchIndex(targetFields: (string | undefined | null)[]): string {
+  return targetFields
+    .filter(Boolean)
+    .map(field => normalizeArabicText(field!))
+    .join(' ');
+}
+
+/**
+ * Normalizes a search query into non-empty tokens once per query.
+ */
+export function normalizeSearchTokens(query: string): string[] {
+  if (!query || query.trim() === '') return [];
+  return normalizeArabicText(query).split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Checks if pre-normalized query tokens match a pre-normalized product index string.
+ */
+export function matchesNormalizedSearch(queryTokens: string[], normalizedIndex: string): boolean {
+  if (queryTokens.length === 0) return true;
+  return queryTokens.every(token => normalizedIndex.includes(token));
+}
+
+/**
  * Checks if a search query matches a product based on name, description, category, or variants
  */
 export function matchesSearch(
   query: string,
   targetFields: (string | undefined | null)[]
 ): boolean {
-  if (!query || query.trim() === '') return true;
+  const queryTokens = normalizeSearchTokens(query);
+  if (queryTokens.length === 0) return true;
 
-  const normalizedQuery = normalizeArabicText(query);
-  const queryTokens = normalizedQuery.split(/\s+/).filter(Boolean);
-
-  const combinedNormalizedText = targetFields
-    .filter(Boolean)
-    .map(field => normalizeArabicText(field!))
-    .join(' ');
+  const combinedNormalizedText = buildSearchIndex(targetFields);
 
   // All tokens must be present in the target fields
-  return queryTokens.every(token => combinedNormalizedText.includes(token));
+  return matchesNormalizedSearch(queryTokens, combinedNormalizedText);
 }

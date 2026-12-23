@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, Suspense, lazy } from 'react';
 import { MotionConfig } from 'motion/react';
 import { 
   StoreSettings, 
@@ -18,10 +18,11 @@ import { AuthService } from './services/authService';
 import { onFirebaseAuthStateChanged, auth } from './services/firebase';
 import { injectBrandThemeStyles } from './utils/themeInjector';
 import { initializeMarketingPixels } from './utils/analytics';
-import { matchesSearch } from './utils/arabicSearch';
+import { buildSearchIndex, normalizeSearchTokens, matchesNormalizedSearch } from './utils/arabicSearch';
 import { parseStoreRouteFromLocation } from './utils/urlRouter';
 import { apiUrl } from './utils/apiUrl';
 import { injectStoreSEO, injectPlatformSEO } from './utils/seoManager';
+import { syncDynamicPwaManifest } from './utils/pwaManager';
 import { isPlatformSuperOwner } from './utils/security';
 
 // Core Storefront Layout & Components (Eagerly loaded for instant First Contentful Paint)
@@ -37,6 +38,7 @@ import { OrderSuccessModal } from './components/storefront/OrderSuccessModal';
 import { MerchantAuthGate } from './components/auth/MerchantAuthGate';
 import { Footer } from './components/layout/Footer';
 import { OrderNotificationToast } from './components/common/OrderNotificationToast';
+import { PwaInstallBanner } from './components/common/PwaInstallBanner';
 import { NotificationHub } from './services/notificationService';
 import { Plus, Sparkles, RotateCcw, Eye, EyeOff, Package, ShoppingBag, Store, Loader2, Clock } from 'lucide-react';
 
@@ -375,13 +377,26 @@ export default function App() {
   useEffect(() => {
     if (viewMode === 'landing') {
       injectPlatformSEO();
+      syncDynamicPwaManifest({ mode: 'landing' });
     } else if (viewMode === 'storefront' && activeStore && settings) {
       injectStoreSEO(
         { ...activeStore, settings, products },
         { activeProduct: selectedProduct }
       );
+      syncDynamicPwaManifest({
+        mode: 'storefront',
+        storeName: settings.storeName,
+        storeSlug: activeStore.slug,
+        themeColor: settings.brandTheme?.primaryColor || '#0B253F',
+        customDomain: settings.customDomain,
+      });
     } else if (viewMode === 'dashboard') {
       document.title = `لوحة التحكم | ${settings?.storeName || 'StoreLink'}`;
+      syncDynamicPwaManifest({
+        mode: 'dashboard',
+        storeName: settings?.storeName,
+        themeColor: '#0B253F',
+      });
     }
   }, [viewMode, activeStore, settings, products, selectedProduct]);
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -793,6 +808,7 @@ export default function App() {
 
   // Filter & Search State
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [activeCategory, setActiveCategory] = useState('all');
 
   // Store-Scoped Cart State (Prevents cart items from Store A leaking into Store B)
@@ -852,26 +868,39 @@ export default function App() {
     return counts;
   }, [products]);
 
-  // Filtered Products using Arabic diacritic-tolerant fuzzy normalization
-  const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      if (activeCategory !== 'all' && p.category !== activeCategory) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const matches = matchesSearch(searchQuery, [
+  // Pre-compute normalized search index per product so keystrokes don't re-run Arabic regexes on every item
+  const productSearchIndex = useMemo(() => {
+    const indexMap = new Map<string, string>();
+    for (const p of products) {
+      indexMap.set(
+        p.id,
+        buildSearchIndex([
           p.name,
           p.category,
           p.description,
           p.fabricComposition,
           p.colorName,
           ...(p.variants || []),
-        ]);
-        if (!matches) return false;
+        ])
+      );
+    }
+    return indexMap;
+  }, [products]);
+
+  // Filtered Products using Arabic diacritic-tolerant fuzzy normalization
+  const filteredProducts = useMemo(() => {
+    const queryTokens = normalizeSearchTokens(deferredSearchQuery);
+    return products.filter((p) => {
+      if (activeCategory !== 'all' && p.category !== activeCategory) {
+        return false;
+      }
+      if (queryTokens.length > 0) {
+        const indexText = productSearchIndex.get(p.id) || '';
+        if (!matchesNormalizedSearch(queryTokens, indexText)) return false;
       }
       return true;
     });
-  }, [products, activeCategory, searchQuery]);
+  }, [products, productSearchIndex, activeCategory, deferredSearchQuery]);
 
   // Cart Calculations
   const cartCount = useMemo(() => {
@@ -895,7 +924,7 @@ export default function App() {
     settings?.storeClosedMessage?.trim() || 'المتجر مغلق حالياً ولا يستقبل طلبات جديدة';
 
   // Cart handlers
-  const handleAddToCart = (
+  const handleAddToCart = useCallback((
     product: Product,
     variant: string,
     quantity: number,
@@ -921,21 +950,21 @@ export default function App() {
         updated[existingIdx] = {
           ...updated[existingIdx],
           selectedVariant: cleanVariant,
-          quantity: Math.min(maxAllowed, nextQty),
+          quantity: Math.round(Math.min(maxAllowed, nextQty) * 1000) / 1000,
         };
         return updated;
       }
-      return [...prev, { product, selectedVariant: cleanVariant, quantity: Math.min(maxAllowed, quantity) }];
+      return [...prev, { product, selectedVariant: cleanVariant, quantity: Math.round(Math.min(maxAllowed, quantity) * 1000) / 1000 }];
     });
 
     if (showToast) {
       setLastAddedItem({ product, quantity, variant: cleanVariant });
       setIsCartToastOpen(true);
     }
-  };
+  }, [isStoreClosed]);
 
   // Smart Quick Add: If product has multiple variants or is sold by weight/fraction, open ProductModal so buyer picks their option
-  const handleQuickAdd = (product: Product, e: React.MouseEvent) => {
+  const handleQuickAdd = useCallback((product: Product, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!product.inStock || isStoreClosed) return;
     const realVariants = (product.variants || []).filter((v) => v && v !== 'الخيار الافتراضي');
@@ -960,7 +989,12 @@ export default function App() {
       setJustAddedId(null);
       justAddedTimerRef.current = null;
     }, 1200);
-  };
+  }, [isStoreClosed, handleAddToCart]);
+
+  const handleResetFilters = useCallback(() => {
+    setActiveCategory('all');
+    setSearchQuery('');
+  }, []);
 
   const handleUpdateQuantity = (index: number, newQty: number) => {
     if (newQty <= 0) {
@@ -970,7 +1004,11 @@ export default function App() {
         if (index < 0 || index >= prev.length) return prev;
         const item = prev[index];
         const maxStock = item.product.stockQuantity;
-        const clampedQty = maxStock !== undefined ? Math.min(maxStock, newQty) : newQty;
+        const rawClamped = maxStock !== undefined ? Math.min(maxStock, newQty) : newQty;
+        const clampedQty = Math.round(rawClamped * 1000) / 1000;
+        if (clampedQty <= 0) {
+          return prev.filter((_, i) => i !== index);
+        }
         const updated = [...prev];
         updated[index] = { ...item, quantity: clampedQty };
         return updated;
@@ -1340,6 +1378,12 @@ export default function App() {
             onClose={() => setIsCaptainPortalOpen(false)}
           />
         )}
+
+        <PwaInstallBanner
+          appName="Quick E-Commerce"
+          accentColor="#0B253F"
+          hidden={isAuthModalOpen || isNewStoreWizardOpen || isCaptainPortalOpen}
+        />
       </Suspense>
     );
   }
@@ -1603,10 +1647,7 @@ export default function App() {
                     onSelectProduct={setSelectedProduct}
                     onQuickAdd={handleQuickAdd}
                     justAddedId={justAddedId}
-                    onResetFilters={() => {
-                      setActiveCategory('all');
-                      setSearchQuery('');
-                    }}
+                    onResetFilters={handleResetFilters}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
                     isStoreClosed={isStoreClosed}
                   />
@@ -1687,10 +1728,7 @@ export default function App() {
                     onSelectProduct={setSelectedProduct}
                     onQuickAdd={handleQuickAdd}
                     justAddedId={justAddedId}
-                    onResetFilters={() => {
-                      setActiveCategory('all');
-                      setSearchQuery('');
-                    }}
+                    onResetFilters={handleResetFilters}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
                     isStoreClosed={isStoreClosed}
                   />
@@ -1945,6 +1983,30 @@ export default function App() {
           }}
         />
       )}
+
+      {/* 14. Zero-Cost Mobile PWA Install Banner (Android 1-Tap & iOS Guided Add to Home Screen) */}
+      <PwaInstallBanner
+        appName={viewMode === 'storefront' ? settings?.storeName || 'QuickStore' : 'QuickStore'}
+        iconUrl={viewMode === 'storefront' ? settings?.logoUrl : undefined}
+        accentColor={
+          viewMode === 'storefront'
+            ? settings?.brandTheme?.accentColor || settings?.brandTheme?.primaryColor || '#0B253F'
+            : '#0B253F'
+        }
+        hasBottomNav={viewMode === 'storefront'}
+        hidden={
+          isCartOpen ||
+          isCheckoutOpen ||
+          Boolean(selectedProduct) ||
+          Boolean(completedOrder) ||
+          isAuthModalOpen ||
+          isTrackerOpen ||
+          isPoliciesOpen ||
+          isNewStoreWizardOpen ||
+          isCaptainPortalOpen ||
+          isPlatformOwnerPortalOpen
+        }
+      />
     </div>
     </MotionConfig>
   );

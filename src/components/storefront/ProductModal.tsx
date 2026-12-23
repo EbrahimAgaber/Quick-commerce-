@@ -109,11 +109,18 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const handleQuantityInputChange = (val: string) => {
     const norm = normalizeArabicDigits(val).replace(/[^0-9.]/g, '');
-    setQuantityInput(norm);
     const parsed = parseFloat(norm);
     if (!isNaN(parsed) && parsed > 0) {
-      const clean = Math.round(parsed * 1000) / 1000;
+      let clean = Math.round(parsed * 1000) / 1000;
+      if (maxStock !== undefined && clean > maxStock) {
+        clean = maxStock;
+        setQuantityInput(String(clean));
+      } else {
+        setQuantityInput(norm);
+      }
       setQuantity(clean);
+    } else {
+      setQuantityInput(norm);
     }
   };
 
@@ -135,16 +142,23 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const calculatedLineTotal = Math.round(currentPrice * quantity * 100) / 100;
 
+  const getClampedFinalQty = () => {
+    let finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
+    if (finalQty < minQty) finalQty = minQty;
+    if (maxStock !== undefined && finalQty > maxStock) finalQty = maxStock;
+    return finalQty;
+  };
+
   const handleAdd = () => {
     if (isOutOfStock || closed) return;
-    const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
+    const finalQty = getClampedFinalQty();
     setIsSuccess(true);
     onAddToCart(product, selectedVariant, finalQty);
   };
 
   const handleBuyNowClick = () => {
     if (isOutOfStock || closed || !onBuyNow) return;
-    const finalQty = typeof quantity === 'number' && quantity > 0 ? quantity : minQty;
+    const finalQty = getClampedFinalQty();
     onBuyNow(product, selectedVariant, finalQty);
   };
 
@@ -164,10 +178,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         text: product.description,
         url: shareUrl,
       }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(shareUrl);
-      setCopiedShareLink(true);
-      setTimeout(() => setCopiedShareLink(false), 2000);
+    } else if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(() => {
+        setCopiedShareLink(true);
+        setTimeout(() => setCopiedShareLink(false), 2000);
+      }).catch(() => {});
     }
   };
 

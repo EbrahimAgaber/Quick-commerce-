@@ -48,6 +48,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
 
   useEffect(() => {
+    setCouponInput(appliedPromo?.code || '');
+    if (!appliedPromo) {
+      setCouponError(null);
+    }
+  }, [appliedPromo]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
