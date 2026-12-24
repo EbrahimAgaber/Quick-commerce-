@@ -15,15 +15,28 @@ import {
 
 const AUTH_STORAGE_KEY = 'storelink_current_merchant';
 
+function readStoredUser(): MerchantUser | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored) as MerchantUser;
+      if (parsed && parsed.id) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('Error reading auth state', e);
+  }
+  return null;
+}
+
 /**
  * Safely retrieves the currently authenticated merchant.
  * Returns null for unauthenticated visitors so anonymous users
  * cannot bypass route guards or access store management controls.
  */
 export const getCurrentMerchant = (): MerchantUser | null => {
-  if (auth.currentUser) {
-    return mapFirebaseUser(auth.currentUser);
-  }
   return AuthService.getCurrentUser();
 };
 
@@ -62,34 +75,40 @@ function saveLocalAccounts(accounts: Record<string, LocalAccountRecord>): void {
 
 export class AuthService {
   static getCurrentUser(): MerchantUser | null {
-    // 1. Check live Firebase Auth user first
+    // 1. Check live Firebase Auth user first, preserving verified role/metadata from stored session
     if (auth.currentUser) {
-      return mapFirebaseUser(auth.currentUser);
+      const mapped = mapFirebaseUser(auth.currentUser);
+      const stored = readStoredUser();
+      if (stored && stored.id === mapped.id) {
+        return {
+          ...mapped,
+          createdAt: stored.createdAt || mapped.createdAt,
+          ...(stored.role ? { role: stored.role } : {}),
+        };
+      }
+      return mapped;
     }
 
     // 2. Local session recovery from secure storage
-    try {
-      const stored = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored) as MerchantUser;
-        if (parsed && parsed.id) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('Error reading auth state', e);
-    }
-
-    return null;
+    return readStoredUser();
   }
 
   static setCurrentUser(user: MerchantUser | null): void {
-    if (user) {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') {
+      if (user) {
+        const existing = readStoredUser();
+        const userToStore: MerchantUser =
+          existing && existing.id === user.id && existing.role === 'platform_owner' && !user.role
+            ? { ...user, role: 'platform_owner' }
+            : user;
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(userToStore));
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
     }
-    window.dispatchEvent(new Event('storelink_auth_changed'));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('storelink_auth_changed'));
+    }
   }
 
   static async loginWithGoogle(): Promise<MerchantUser> {

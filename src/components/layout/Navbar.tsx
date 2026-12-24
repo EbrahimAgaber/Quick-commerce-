@@ -316,12 +316,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* End Zone: Contextual Mobile Switch + Desktop Quick Tools + Account Menu */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Platform Owner Compact Pill (100% invisible to regular merchants & shoppers) */}
+              {/* Platform Owner Compact Pill (100% invisible to regular merchants & shoppers; hidden on mobile < md to prevent top-bar crowding) */}
               {canOpenPlatformOwnerPortal && (
                 <button
                   type="button"
                   onClick={() => onOpenPlatformOwnerPortal!('list')}
-                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-full text-[11px] sm:text-xs font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  className="hidden md:inline-flex items-center gap-1.5 h-9 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-full text-xs font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
                   title="إدارة وتسجيل كباتن التوصيل (حصري لمالك المنصة)"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />

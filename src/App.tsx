@@ -246,7 +246,14 @@ export default function App() {
     };
 
     const handleAuthChange = () => {
-      setCurrentUser(AuthService.getCurrentUser());
+      setCurrentUser((prev) => {
+        const next = AuthService.getCurrentUser();
+        if (!next) return null;
+        if (prev && prev.id === next.id && prev.role === 'platform_owner' && !next.role) {
+          return { ...next, role: 'platform_owner' };
+        }
+        return next;
+      });
     };
 
     const handleStoresChange = () => {
@@ -287,15 +294,35 @@ export default function App() {
             : merchant
         );
 
+        const promoteToPlatformOwner = () => {
+          const latest = AuthService.getCurrentUser();
+          const base = latest && latest.id === fbUser.uid ? latest : merchant;
+          if (base.role === 'platform_owner') {
+            setCurrentUser((prev) =>
+              prev && prev.id === fbUser.uid && prev.role === 'platform_owner'
+                ? prev
+                : { ...base, role: 'platform_owner' }
+            );
+            return;
+          }
+          const ownerUser: MerchantUser = { ...base, role: 'platform_owner' };
+          AuthService.setCurrentUser(ownerUser);
+          setCurrentUser(ownerUser);
+        };
+
+        // Fast local ID-token custom claim check (restores role immediately on fresh browser)
+        if (preservedRole !== 'platform_owner' && typeof fbUser.getIdTokenResult === 'function') {
+          fbUser.getIdTokenResult().then((tokenResult) => {
+            if (tokenResult?.claims?.role === 'platform_owner') {
+              promoteToPlatformOwner();
+            }
+          }).catch(() => {});
+        }
+
         // Server-verified Platform Owner check (strictly invisible to merchants & shoppers)
         CaptainService.verifyPlatformOwnerStatus().then((isOwner) => {
           if (isOwner) {
-            setCurrentUser((prev) => {
-              const base = prev && prev.id === fbUser.uid ? prev : merchant;
-              const ownerUser: MerchantUser = { ...base, role: 'platform_owner' };
-              AuthService.setCurrentUser(ownerUser);
-              return ownerUser;
-            });
+            promoteToPlatformOwner();
           }
         }).catch(() => {});
 
