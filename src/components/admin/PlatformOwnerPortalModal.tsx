@@ -24,6 +24,7 @@ import {
   CheckSquare,
   Square,
   ChevronRight,
+  Link2,
 } from 'lucide-react';
 import { StoreSettings, MerchantUser } from '../../types/store';
 import { DeliveryCaptain } from '../../types/captain';
@@ -37,6 +38,7 @@ interface PlatformOwnerPortalModalProps {
   settings: StoreSettings;
   storeSlug?: string;
   currentUser?: MerchantUser | null;
+  initialMode?: 'list' | 'create';
 }
 
 const CUSTOM_CITY_OPTION = '__custom__';
@@ -60,6 +62,7 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
   isOpen,
   onClose,
   currentUser,
+  initialMode = 'list',
 }) => {
   const isOwner = isPlatformSuperOwner(currentUser);
 
@@ -110,11 +113,33 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
     setIsLoading(false);
   };
 
+  const buildCreateFormState = (): DriverFormState => ({
+    mode: 'create',
+    name: '',
+    phone: '',
+    city: 'الرياض',
+    vehicleType: 'car',
+    platformFeePercent: 2.0,
+    activationCode: CaptainService.generateActivationCode('CAP'),
+    status: 'active',
+  });
+
   useEffect(() => {
-    if (isOpen && isOwner) {
-      loadCaptains();
+    if (!isOpen) {
+      setFormSheet(null);
+      setErrorMsg(null);
+      return;
     }
-  }, [isOpen, isOwner]);
+    if (!isOwner) return;
+
+    loadCaptains();
+    if (initialMode === 'create') {
+      setErrorMsg(null);
+      setFormSheet(buildCreateFormState());
+    } else {
+      setFormSheet(null);
+    }
+  }, [isOpen, isOwner, initialMode]);
 
   const stats = useMemo(() => {
     let active = 0;
@@ -167,18 +192,14 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
     return `https://wa.me/${intlPhone}?text=${msg}`;
   };
 
+  const selfJoinUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?view=captain`
+      : 'https://quick-ecommerce-saas-app.web.app/?view=captain';
+
   const openCreateSheet = () => {
     setErrorMsg(null);
-    setFormSheet({
-      mode: 'create',
-      name: '',
-      phone: '',
-      city: 'الرياض',
-      vehicleType: 'car',
-      platformFeePercent: 2.0,
-      activationCode: CaptainService.generateActivationCode('CAP'),
-      status: 'active',
-    });
+    setFormSheet(buildCreateFormState());
   };
 
   const openEditSheet = (cap: DeliveryCaptain) => {
@@ -364,53 +385,45 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
       {/* Full-viewport 100dvh app shell on mobile (never collides with Chrome/Safari header); sleek centered card on desktop */}
       <div className="relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[86dvh] sm:max-w-2xl bg-stone-50 sm:rounded-3xl shadow-2xl border-0 sm:border sm:border-stone-200 flex flex-col overflow-hidden">
         {/* Sticky Top App Bar */}
-        <header className="shrink-0 bg-white border-b border-stone-200 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {formSheet ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setErrorMsg(null);
-                  setFormSheet(null);
-                }}
-                className="w-10 h-10 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 flex items-center justify-center shrink-0 cursor-pointer"
-                aria-label="رجوع للقائمة"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            ) : (
-              <div className="w-10 h-10 rounded-xl bg-stone-950 text-amber-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-            )}
-
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-stone-900 truncate">
-                {formSheet
-                  ? formSheet.mode === 'create'
-                    ? 'تسجيل كابتن جديد'
-                    : 'تعديل بيانات الكابتن'
-                  : 'إدارة الكباتن (المالك)'}
-              </h2>
-              <p className="text-[11px] text-stone-500 truncate">
-                {formSheet
-                  ? 'يُحفظ مباشرة في السحابة ويُصدر كود التفعيل فوراً'
-                  : 'حصري للمالك · مخفي تماماً عن التجار والمتسوقين'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!formSheet && (
-              <>
+        <header className="shrink-0 bg-white border-b border-stone-200 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {formSheet ? (
                 <button
                   type="button"
-                  onClick={openCreateSheet}
-                  className="h-10 px-3.5 rounded-xl bg-stone-950 hover:bg-stone-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setFormSheet(null);
+                  }}
+                  className="w-10 h-10 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 flex items-center justify-center shrink-0 cursor-pointer"
+                  aria-label="رجوع للقائمة"
                 >
-                  <UserPlus className="w-4 h-4 text-amber-400" />
-                  <span>إضافة</span>
+                  <ChevronRight className="w-5 h-5" />
                 </button>
+              ) : (
+                <div className="w-10 h-10 rounded-xl bg-stone-950 text-amber-400 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-black text-stone-900 truncate">
+                  {formSheet
+                    ? formSheet.mode === 'create'
+                      ? 'تسجيل كابتن جديد'
+                      : 'تعديل بيانات الكابتن'
+                    : 'إدارة الكباتن (المالك)'}
+                </h2>
+                <p className="text-[11px] text-stone-500 truncate">
+                  {formSheet
+                    ? 'يُحفظ مباشرة في السحابة ويُصدر كود التفعيل فوراً'
+                    : 'حصري للمالك · مخفي تماماً عن التجار والمتسوقين'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!formSheet && (
                 <button
                   type="button"
                   onClick={loadCaptains}
@@ -420,17 +433,48 @@ export const PlatformOwnerPortalModal: React.FC<PlatformOwnerPortalModalProps> =
                 >
                   <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
                 </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-10 h-10 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 flex items-center justify-center cursor-pointer"
-              aria-label="إغلاق"
-            >
-              <X className="w-5 h-5" />
-            </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-10 h-10 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 flex items-center justify-center cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
+
+          {!formSheet && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={openCreateSheet}
+                className="flex-1 sm:flex-initial h-10 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-black flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>تسجيل كابتن جديد</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(selfJoinUrl, 'self_join_link')}
+                className="h-10 px-3 rounded-xl bg-stone-100 hover:bg-stone-200 border border-stone-200 text-stone-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                title="نسخ رابط التسجيل الذاتي للكباتن"
+              >
+                {copiedKey === 'self_join_link' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="text-emerald-700">تم نسخ الرابط</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                    <span>نسخ رابط التسجيل الذاتي</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </header>
 
         {/* Scrollable Content Body */}

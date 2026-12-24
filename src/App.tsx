@@ -442,6 +442,37 @@ export default function App() {
     return false;
   });
   const [isPlatformOwnerPortalOpen, setIsPlatformOwnerPortalOpen] = useState(false);
+  const [platformOwnerInitialMode, setPlatformOwnerInitialMode] = useState<'list' | 'create'>('list');
+
+  const openPlatformOwnerPortal = useCallback((mode: 'list' | 'create' = 'list') => {
+    setPlatformOwnerInitialMode(mode);
+    setIsPlatformOwnerPortalOpen(true);
+  }, []);
+
+  // Ensure Platform Owner custom-claim verification runs reliably even if currentUser
+  // was hydrated from localStorage alongside an already-active Firebase Auth session.
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'platform_owner') return;
+    const fbUser = auth.currentUser;
+    if (!fbUser || (currentUser.id && fbUser.uid !== currentUser.id)) return;
+
+    let cancelled = false;
+    CaptainService.verifyPlatformOwnerStatus()
+      .then((isOwner) => {
+        if (cancelled || !isOwner) return;
+        setCurrentUser((prev) => {
+          if (!prev || prev.id !== fbUser.uid || prev.role === 'platform_owner') return prev;
+          const ownerUser: MerchantUser = { ...prev, role: 'platform_owner' };
+          AuthService.setCurrentUser(ownerUser);
+          return ownerUser;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.role]);
 
   // Auto-open platform owner portal on URL request ONLY if logged in as platform owner
   useEffect(() => {
@@ -453,10 +484,11 @@ export default function App() {
         window.location.pathname.startsWith('/platform-admin');
 
       if (isOwnerUrl && isPlatformSuperOwner(currentUser)) {
-        setIsPlatformOwnerPortalOpen(true);
+        const requestedMode = params.get('mode') === 'create' ? 'create' : 'list';
+        openPlatformOwnerPortal(requestedMode);
       }
     }
-  }, [currentUser]);
+  }, [currentUser, openPlatformOwnerPortal]);
   const [isBrandStudioOpen, setIsBrandStudioOpen] = useState(false);
   const [isNewStoreWizardOpen, setIsNewStoreWizardOpen] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
@@ -1443,10 +1475,29 @@ export default function App() {
           />
         )}
 
+        {isPlatformOwnerPortalOpen && isPlatformSuperOwner(currentUser) && (
+          <PlatformOwnerPortalModal
+            isOpen={isPlatformOwnerPortalOpen}
+            onClose={() => {
+              setIsPlatformOwnerPortalOpen(false);
+              setPlatformOwnerInitialMode('list');
+            }}
+            settings={settings}
+            storeSlug={activeStore.slug}
+            currentUser={currentUser}
+            initialMode={platformOwnerInitialMode}
+          />
+        )}
+
         <PwaInstallBanner
           appName="Quick E-Commerce"
           accentColor="#0B253F"
-          hidden={isAuthModalOpen || isNewStoreWizardOpen || isCaptainPortalOpen}
+          hidden={
+            isAuthModalOpen ||
+            isNewStoreWizardOpen ||
+            isCaptainPortalOpen ||
+            isPlatformOwnerPortalOpen
+          }
         />
       </Suspense>
     );
@@ -1574,6 +1625,9 @@ export default function App() {
         onOpenPolicies={() => setIsPoliciesOpen(true)}
         onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
         onOpenNewStoreWizard={() => setIsNewStoreWizardOpen(true)}
+        onOpenPlatformOwnerPortal={
+          isPlatformSuperOwner(currentUser) ? openPlatformOwnerPortal : undefined
+        }
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         viewMode={viewMode}
@@ -1592,6 +1646,8 @@ export default function App() {
         }}
         onLogout={() => {
           AuthService.logout();
+          setIsPlatformOwnerPortalOpen(false);
+          setPlatformOwnerInitialMode('list');
           setCurrentUser(null);
           setViewMode('landing');
         }}
@@ -1641,7 +1697,9 @@ export default function App() {
                 onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
                 onOpenNewStoreWizard={() => setIsNewStoreWizardOpen(true)}
                 currentUser={currentUser}
-                onOpenPlatformOwnerPortal={() => setIsPlatformOwnerPortalOpen(true)}
+                onOpenPlatformOwnerPortal={
+                  isPlatformSuperOwner(currentUser) ? openPlatformOwnerPortal : undefined
+                }
                 pendingOrderIdToOpen={pendingOrderIdToOpen}
                 onPendingOrderHandled={() => setPendingOrderIdToOpen(null)}
               />
@@ -1806,6 +1864,10 @@ export default function App() {
               setTrackerInitialId('');
               setIsTrackerOpen(true);
             }}
+            currentUser={currentUser}
+            onOpenPlatformOwnerPortal={
+              isPlatformSuperOwner(currentUser) ? openPlatformOwnerPortal : undefined
+            }
             isStoreOwner={isStoreOwner}
           />
 
@@ -1939,13 +2001,17 @@ export default function App() {
         )}
 
         {/* 12. Dedicated Platform Owner Super-Admin Portal (Phase 3) */}
-        {isPlatformOwnerPortalOpen && (
+        {isPlatformOwnerPortalOpen && isPlatformSuperOwner(currentUser) && (
           <PlatformOwnerPortalModal
             isOpen={isPlatformOwnerPortalOpen}
-            onClose={() => setIsPlatformOwnerPortalOpen(false)}
+            onClose={() => {
+              setIsPlatformOwnerPortalOpen(false);
+              setPlatformOwnerInitialMode('list');
+            }}
             settings={settings}
             storeSlug={activeStore.slug}
             currentUser={currentUser}
+            initialMode={platformOwnerInitialMode}
           />
         )}
       </Suspense>

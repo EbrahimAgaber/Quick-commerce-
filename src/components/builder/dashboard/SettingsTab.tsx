@@ -114,6 +114,8 @@ interface SettingsTabProps {
   isWhatsAppConnected?: boolean;
   initialSection?: SettingsSectionId;
   hasUnsavedChanges?: boolean;
+  isPlatformOwner?: boolean;
+  onOpenPlatformOwnerPortal?: (mode?: 'list' | 'create') => void;
 }
 
 const PLACEHOLDER_IBAN = 'SA0000000000000000000000';
@@ -428,6 +430,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   isWhatsAppConnected,
   initialSection,
   hasUnsavedChanges,
+  isPlatformOwner = false,
+  onOpenPlatformOwnerPortal,
 }) => {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(
     initialSection || 'store'
@@ -2675,7 +2679,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <MerchantCaptainsDirectory
                   settings={editableSettings}
                   storeSlug={storeSlug}
-                  isPlatformOwner={false}
+                  isPlatformOwner={Boolean(isPlatformOwner)}
+                  onOpenPlatformOwnerPortal={isPlatformOwner ? onOpenPlatformOwnerPortal : undefined}
                 />
               </div>
             )}

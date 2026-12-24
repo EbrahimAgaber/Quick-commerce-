@@ -1,7 +1,7 @@
 import React from 'react';
-import { StoreSettings } from '../../types/store';
+import { StoreSettings, MerchantUser } from '../../types/store';
 import { MessageCircle, ExternalLink, Sparkles, Mail, Phone, ShieldCheck, Building2, FileCheck2, Truck } from 'lucide-react';
-import { isValidSafeUrl } from '../../utils/security';
+import { isValidSafeUrl, isPlatformSuperOwner } from '../../utils/security';
 import { toWhatsAppNumber } from '../../utils/digits';
 import { getZatcaComplianceType } from '../../utils/zatca';
 
@@ -11,6 +11,8 @@ interface FooterProps {
   onOpenTracker: () => void;
   onOpenBrandStudio?: () => void;
   onOpenCaptainPortal?: () => void;
+  currentUser?: MerchantUser | null;
+  onOpenPlatformOwnerPortal?: (mode?: 'list' | 'create') => void;
   isStoreOwner?: boolean;
 }
 
@@ -19,6 +21,8 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenPolicies, 
   onOpenTracker, 
   onOpenBrandStudio,
+  currentUser,
+  onOpenPlatformOwnerPortal,
   isStoreOwner = false
 }) => {
   const brand = settings.brandTheme || {
@@ -219,6 +223,18 @@ export const Footer: React.FC<FooterProps> = ({
                   >
                     <span>تخصيص الهوية والألوان</span>
                     <Sparkles className="w-3 h-3 text-amber-400" />
+                  </button>
+                </li>
+              )}
+              {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlatformOwnerPortal('list')}
+                    className="text-amber-300 hover:text-amber-200 font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>إدارة وتسجيل الكباتن (المالك)</span>
                   </button>
                 </li>
               )}

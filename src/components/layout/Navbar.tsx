@@ -19,7 +19,10 @@ import {
   X,
   Eye,
   Home,
+  ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
+import { isPlatformSuperOwner } from '../../utils/security';
 import {
   resolveHeaderVisibility,
   buildStoreShareUrl,
@@ -39,6 +42,7 @@ interface NavbarProps {
   onOpenBrandStudio: () => void;
   onOpenNewStoreWizard?: () => void;
   onOpenCaptainPortal?: () => void;
+  onOpenPlatformOwnerPortal?: (mode?: 'list' | 'create') => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   viewMode: AppViewMode;
@@ -68,6 +72,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenPolicies,
   onOpenBrandStudio,
   onOpenNewStoreWizard,
+  onOpenPlatformOwnerPortal,
   searchQuery,
   onSearchChange,
   viewMode,
@@ -105,6 +110,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     neutralColor: '#E2E8F0',
     textColor: '#0F172A',
   };
+
+  const isPlatformOwner = isPlatformSuperOwner(currentUser);
+  const canOpenPlatformOwnerPortal = Boolean(isPlatformOwner && onOpenPlatformOwnerPortal);
 
   const { showMerchantBar, showStorefrontHeader, isMerchantBarSticky } = resolveHeaderVisibility({
     isAuthenticated: Boolean(currentUser),
@@ -308,6 +316,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* End Zone: Contextual Mobile Switch + Desktop Quick Tools + Account Menu */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Platform Owner Compact Pill (100% invisible to regular merchants & shoppers) */}
+              {canOpenPlatformOwnerPortal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlatformOwnerPortal!('list')}
+                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-full text-[11px] sm:text-xs font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  title="إدارة وتسجيل كباتن التوصيل (حصري لمالك المنصة)"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>إدارة الكباتن (المالك)</span>
+                </button>
+              )}
+
               {/* Mobile (< sm): Single crisp contextual mode toggle — eliminates overlap */}
               <button
                 type="button"
@@ -434,6 +455,35 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
 
                     <div className="py-1.5 space-y-0.5">
+                      {canOpenPlatformOwnerPortal && (
+                        <div className="pb-1.5 mb-1.5 border-b border-amber-100 space-y-0.5">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setIsUserMenuOpen(false);
+                              onOpenPlatformOwnerPortal!('create');
+                            }}
+                            className="w-full text-start px-2.5 py-2.5 rounded-xl text-xs bg-amber-50 hover:bg-amber-100 text-amber-950 flex items-center gap-2.5 cursor-pointer font-bold"
+                          >
+                            <UserPlus className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>تسجيل كابتن جديد (المالك)</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setIsUserMenuOpen(false);
+                              onOpenPlatformOwnerPortal!('list');
+                            }}
+                            className="w-full text-start px-2.5 py-2.5 rounded-xl text-xs hover:bg-amber-50 text-amber-900 flex items-center gap-2.5 cursor-pointer font-bold"
+                          >
+                            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>إدارة الكباتن والأكواد (المالك)</span>
+                          </button>
+                        </div>
+                      )}
+
                       <button
                         type="button"
                         role="menuitem"
@@ -597,6 +647,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* Zone 3: Focused Shopper Actions */}
             <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {/* Platform Owner Compact Pill when viewing non-owned storefront (100% invisible to regular merchants & shoppers) */}
+              {!showMerchantBar && !isShopperPreviewOnly && canOpenPlatformOwnerPortal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlatformOwnerPortal!('list')}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-full text-xs font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  title="إدارة وتسجيل كباتن التوصيل (حصري لمالك المنصة)"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>إدارة الكباتن (المالك)</span>
+                </button>
+              )}
+
               {/* Mobile & Tablet Search Toggle (44x44 touch target on mobile) */}
               <button
                 type="button"

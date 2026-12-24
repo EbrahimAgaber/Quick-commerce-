@@ -91,7 +91,8 @@ import {
   Smartphone,
   FileSpreadsheet,
   ChevronDown,
-  MoreHorizontal
+  MoreHorizontal,
+  UserPlus,
 } from 'lucide-react';
 import { buildShareableStoreUrl } from '../../utils/urlRouter';
 import { generateAIOptimizedSEO, SAUDI_CITIES_GEO } from '../../utils/seoManager';
@@ -118,7 +119,7 @@ interface StoreDashboardProps {
   onOpenNewStoreWizard: () => void;
   currentUser?: MerchantUser | null;
   onOpenCaptainPortal?: () => void;
-  onOpenPlatformOwnerPortal?: () => void;
+  onOpenPlatformOwnerPortal?: (mode?: 'list' | 'create') => void;
   pendingOrderIdToOpen?: string | null;
   onPendingOrderHandled?: () => void;
 }
@@ -1375,17 +1376,28 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             <span>{copiedLink ? 'تم نسخ الرابط' : 'مشاركة رابط المتجر'}</span>
           </button>
 
-          {/* Platform Owner Exclusive Quick Action (100% invisible to merchants & shoppers) */}
+          {/* Platform Owner Exclusive Quick Actions (100% invisible to merchants & shoppers) */}
           {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
-            <button
-              type="button"
-              onClick={onOpenPlatformOwnerPortal}
-              className="px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl text-xs sm:text-sm shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="لوحة مالك المنصة — تسجيل وحذف الكباتن وإصدار الأكواد"
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>إدارة الكباتن (المالك)</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenPlatformOwnerPortal('create')}
+                className="px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl text-xs sm:text-sm shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                title="فتح نموذج تسجيل كابتن جديد مباشرة (حصري لمالك المنصة)"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>+ تسجيل كابتن</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenPlatformOwnerPortal('list')}
+                className="px-3.5 py-2.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-black rounded-xl text-xs sm:text-sm shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                title="لوحة مالك المنصة — تسجيل وحذف الكباتن وإصدار الأكواد"
+              >
+                <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>إدارة الكباتن (المالك)</span>
+              </button>
+            </>
           )}
 
           {/* Secondary / Utility Tools Dropdown */}
@@ -1482,22 +1494,33 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 </button>
 
                 {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
-                  <div className="my-1 border-t border-stone-100" />
-                )}
-
-                {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsToolsMenuOpen(false);
-                      onOpenPlatformOwnerPortal();
-                    }}
-                    className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-amber-900 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>لوحة مالك المنصة</span>
-                  </button>
+                  <>
+                    <div className="my-1 border-t border-stone-100" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenPlatformOwnerPortal('create');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-amber-950 bg-amber-50/70 hover:bg-amber-100 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>تسجيل كابتن جديد (المالك)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenPlatformOwnerPortal('list');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-amber-900 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>لوحة إدارة الكباتن (المالك)</span>
+                    </button>
+                  </>
                 )}
 
                 <div className="my-1 border-t border-stone-100" />
@@ -1714,6 +1737,10 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           isWhatsAppConnected={isWhatsAppConnected}
           initialSection={settingsSection}
           hasUnsavedChanges={hasUnsavedSettingsChanges}
+          isPlatformOwner={isPlatformSuperOwner(currentUser)}
+          onOpenPlatformOwnerPortal={
+            isPlatformSuperOwner(currentUser) ? onOpenPlatformOwnerPortal : undefined
+          }
         />
       )}
       </Suspense>

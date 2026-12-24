@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Star,
   Loader2,
+  UserPlus,
 } from 'lucide-react';
 import { CaptainService, CityCaptain } from '../../services/captainService';
 import { StoreSettings } from '../../types/store';
@@ -18,10 +19,13 @@ interface MerchantCaptainsDirectoryProps {
   settings: StoreSettings;
   storeSlug?: string;
   isPlatformOwner?: boolean;
+  onOpenPlatformOwnerPortal?: (mode?: 'list' | 'create') => void;
 }
 
 export const MerchantCaptainsDirectory: React.FC<MerchantCaptainsDirectoryProps> = ({
   settings,
+  isPlatformOwner = false,
+  onOpenPlatformOwnerPortal,
 }) => {
   const storeCity = (settings.city || settings.geoCity || 'الرياض').trim() || 'الرياض';
   const [captains, setCaptains] = useState<CityCaptain[]>([]);
@@ -63,6 +67,41 @@ export const MerchantCaptainsDirectory: React.FC<MerchantCaptainsDirectoryProps>
 
   return (
     <div className="bg-white p-6 rounded-3xl border border-stone-200 space-y-5 shadow-sm">
+      {/* Platform Owner Exclusive Control Banner (100% invisible to regular merchants) */}
+      {isPlatformOwner && onOpenPlatformOwnerPortal && (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-stone-950 text-amber-400 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black text-amber-950">تحكم مالك المنصة — تسجيل وإدارة الكباتن</p>
+              <p className="text-[11px] text-amber-800/90">
+                حصري لمالك المنصة فقط · التجار يرون الكباتن النشطين في مدينتهم فقط
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenPlatformOwnerPortal('create')}
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>+ تسجيل كابتن جديد (المالك)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPlatformOwnerPortal('list')}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100/70 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>إدارة جميع الكباتن والأكواد</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-4">
         <div className="space-y-1.5">
