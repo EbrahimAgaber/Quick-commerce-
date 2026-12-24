@@ -299,10 +299,10 @@ export async function verifyTurnstileToken(
   token: string,
   clientIp?: string
 ): Promise<{ success: boolean; error?: string }> {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY;
-  // If not configured, allow bypass in non-production environments
+  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
+  // If not configured, allow graceful bypass unless explicitly enforced via REQUIRE_TURNSTILE=true
   if (!secretKey) {
-    if (process.env.NODE_ENV === 'production') {
+    if (process.env.REQUIRE_TURNSTILE === 'true') {
       return { success: false, error: 'TURNSTILE_SECRET_KEY is not configured in production.' };
     }
     return { success: true };

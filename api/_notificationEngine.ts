@@ -149,17 +149,21 @@ export async function scheduleNotificationDispatch(
       console.warn('[NotificationEngine] Dispatch error:', err?.message || err);
     });
 
+  let scheduledWithWaitUntil = false;
   try {
     if (typeof waitUntil === 'function') {
       waitUntil(promise);
+      scheduledWithWaitUntil = true;
     }
   } catch {
     // Non-Vercel runtime; bounded await below still guarantees completion
   }
 
+  // On Vercel, waitUntil keeps the lambda alive after responding so we only await briefly inline.
+  const effectiveAwaitMs = scheduledWithWaitUntil ? Math.min(maxAwaitMs, 1500) : maxAwaitMs;
   await Promise.race([
     promise,
-    new Promise<void>((resolve) => setTimeout(resolve, maxAwaitMs)),
+    new Promise<void>((resolve) => setTimeout(resolve, effectiveAwaitMs)),
   ]);
 }
 

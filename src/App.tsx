@@ -81,6 +81,7 @@ const PlatformOwnerPortalModal = lazy(() =>
 export default function App() {
   // Merchant User & Multi-Store Management
   const [currentUser, setCurrentUser] = useState<MerchantUser | null>(() => AuthService.getCurrentUser());
+  const [fbAuthUid, setFbAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [allStores, setAllStores] = useState<StoreInstance[]>(() => StoreManager.getAllStores());
   // When the URL targets a specific store that is already cached, start with THAT store
   // (never the last-active/demo store) so the shopper never sees a wrong store name flash.
@@ -129,6 +130,10 @@ export default function App() {
 
   // Active Store Database States
   const [settings, setSettings] = useState<StoreSettings>(() => activeStore.settings || StoreStorage.getSettings());
+  const settingsRef = useRef<StoreSettings>(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
   const [products, setProducts] = useState<Product[]>(() => Array.isArray(activeStore.products) ? activeStore.products : StoreStorage.getProducts());
   const [orders, setOrders] = useState<Order[]>(() => Array.isArray(activeStore.orders) ? activeStore.orders : StoreStorage.getOrders());
   const [policies, setPolicies] = useState<StorePolicy[]>(() => Array.isArray(activeStore.policies) ? activeStore.policies : StoreStorage.getPolicies());
@@ -271,6 +276,7 @@ export default function App() {
     };
 
     const unsubscribeFb = onFirebaseAuthStateChanged((fbUser) => {
+      setFbAuthUid(fbUser ? fbUser.uid : null);
       if (fbUser) {
         const existingStored = AuthService.getCurrentUser();
         const preservedRole =
@@ -358,9 +364,10 @@ export default function App() {
     if (!activeStore.id || activeStore.id === 'store_aurora_01') return;
 
     // ONLY subscribe and alert if a real merchant is logged in on this device and NOT in shopper preview!
-    if (!currentUser || isShopperPreviewOnly) return;
+    if (!currentUser || !fbAuthUid || isShopperPreviewOnly) return;
     const isOwner = Boolean(
       activeStore.ownerId === currentUser.id ||
+      activeStore.ownerId === fbAuthUid ||
       activeStore.ownerId === 'merchant_user' ||
       activeStore.ownerId === 'guest'
     );
@@ -369,19 +376,24 @@ export default function App() {
     const unsubscribeOrders = StoreManager.subscribeToStoreOrders(
       activeStore.id,
       (liveOrders, _newCount, newOrders) => {
-        if (liveOrders && liveOrders.length > 0) {
+        if (Array.isArray(liveOrders) && liveOrders.length > 0) {
+          // Update StoreManager cache before StoreStorage so handleDbSync never overwrites live orders with stale cache
+          StoreManager.syncCachedOrders(activeStore.id, liveOrders);
+          setActiveStore((prev) =>
+            prev.id === activeStore.id ? { ...prev, orders: liveOrders } : prev
+          );
           setOrders(liveOrders);
           StoreStorage.saveOrders(liveOrders);
         }
         // Merchant-device alerts (toast/chime/desktop) for orders that arrived after the listener started
-        (newOrders || []).forEach((o) => NotificationHub.alertMerchantLocally(o, activeStore.settings || settings));
+        (newOrders || []).forEach((o) => NotificationHub.alertMerchantLocally(o, settingsRef.current));
       }
     );
 
     return () => {
       if (unsubscribeOrders) unsubscribeOrders();
     };
-  }, [currentUser, isStoreOwner, activeStore.id, activeStore.ownerId]);
+  }, [currentUser, fbAuthUid, isStoreOwner, isShopperPreviewOnly, activeStore.id, activeStore.ownerId]);
 
   // Inject custom typography and brand colors whenever settings.brandTheme changes
   useEffect(() => {

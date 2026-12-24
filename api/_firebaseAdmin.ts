@@ -4,6 +4,7 @@ import { getAuth, Auth } from 'firebase-admin/auth';
 import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
 let appInstance: App | null = null;
+const configuredFirestoreApps = new WeakSet<App>();
 
 interface InlineServiceAccount {
   projectId?: string;
@@ -115,7 +116,16 @@ export function getFirebaseAdminApp(): App {
 
 export function getAdminFirestore(): Firestore {
   const app = getFirebaseAdminApp();
-  return getFirestore(app);
+  const db = getFirestore(app);
+  if (!configuredFirestoreApps.has(app)) {
+    configuredFirestoreApps.add(app);
+    try {
+      db.settings({ ignoreUndefinedProperties: true });
+    } catch {
+      // Firestore settings may already be locked in warm/reused runtimes
+    }
+  }
+  return db;
 }
 
 export function getAdminAuth(): Auth {

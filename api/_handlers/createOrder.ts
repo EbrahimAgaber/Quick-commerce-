@@ -90,11 +90,12 @@ export default async function handler(req: any, res: any) {
 
   // 3. Cloudflare Turnstile Bot Token Verification
   // When TURNSTILE_SECRET_KEY is configured, tokens are mandatory and validated.
-  // In production, fail closed if TURNSTILE_SECRET_KEY is missing.
-  const isTurnstileConfigured = Boolean(process.env.TURNSTILE_SECRET_KEY);
+  // Only fail closed when Turnstile is explicitly required via REQUIRE_TURNSTILE=true.
+  const isTurnstileConfigured = Boolean(process.env.TURNSTILE_SECRET_KEY?.trim());
+  const requireTurnstile = process.env.REQUIRE_TURNSTILE === 'true';
   const turnstileToken = body.turnstileToken || req.headers?.['x-turnstile-token'];
 
-  if (process.env.NODE_ENV === 'production' && !isTurnstileConfigured) {
+  if (requireTurnstile && !isTurnstileConfigured) {
     return res.status(503).json({
       error: 'خدمة الحماية ضد الروبوتات غير مهيأة حالياً في بيئة الإنتاج.',
       code: 'TURNSTILE_NOT_CONFIGURED',
@@ -356,7 +357,7 @@ export default async function handler(req: any, res: any) {
           price: unitPrice,
           quantity: cleanQty,
           imageUrl: prod.imageUrl || '',
-          unit: prod.unit || undefined,
+          ...(prod.unit ? { unit: prod.unit } : {}),
         });
       }
 
@@ -493,7 +494,7 @@ export default async function handler(req: any, res: any) {
         itemsSummary,
         items: verifiedOrderItems,
         subtotal,
-        discountCode: appliedPromoCode,
+        discountCode: appliedPromoCode || null,
         discountAmount: discountAmount > 0 ? discountAmount : 0,
         shippingFee,
         grandTotal,

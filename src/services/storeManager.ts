@@ -1441,7 +1441,7 @@ export class StoreManager {
       let knownOrderIds = new Set<string>();
       const listenerStartedAt = Date.now();
       const ordersCol = collection(db, 'stores', storeId, 'orders');
-      const q = query(ordersCol, limit(100));
+      const q = query(ordersCol, orderBy('timestamp', 'desc'), limit(150));
 
       return onSnapshot(
         q,
@@ -1478,6 +1478,25 @@ export class StoreManager {
     } catch (err) {
       console.warn('Could not attach order listener:', err);
       return null;
+    }
+  }
+
+  /**
+   * Synchronizes live orders fetched/streamed from Firestore into the local StoreManager cache
+   * without triggering a redundant Firestore write or losing freshly received orders during sync events.
+   */
+  static syncCachedOrders(storeId: string, liveOrders: Order[]): void {
+    if (!storeId || !Array.isArray(liveOrders)) return;
+    const deduped = deduplicateOrders(liveOrders).slice(0, 300);
+    const all = this.getAllStores();
+    const idx = all.findIndex((s) => s.id === storeId);
+    if (idx >= 0) {
+      const updated = [...all];
+      updated[idx] = {
+        ...updated[idx],
+        orders: deduped,
+      };
+      this.saveAllStores(updated, { skipLocalServerSync: true });
     }
   }
 
@@ -1939,11 +1958,21 @@ export class StoreManager {
       typeof (globalThis as any).__vitest_worker__ !== 'undefined' ||
       typeof (globalThis as any).vi !== 'undefined';
 
-    // 2. Server-Authoritative Order Submission (if serverless API /api/createOrder is mounted and available)
+    const requiresServerPersistence = Boolean(
+      typeof fetch === 'function' &&
+        params.storeId &&
+        params.storeId !== 'store_aurora_01' &&
+        !isDemo &&
+        !isNodeTestEnv &&
+        isFirebaseConfigured
+    );
+
+    // 2. Server-Authoritative Order Submission (required for all real cloud stores)
     if (typeof fetch === 'function' && params.storeId !== 'store_aurora_01' && !isDemo && !isNodeTestEnv) {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4000); // 4s timeout for responsive fallback
+        timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout to accommodate cold starts & notifications
 
         const res = await fetch(apiUrl('/api/createOrder'), {
           method: 'POST',
@@ -1956,6 +1985,7 @@ export class StoreManager {
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
+        timeoutId = undefined;
 
         const contentType = res.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
@@ -1966,15 +1996,32 @@ export class StoreManager {
               success: true,
               order: data.order,
             };
-          } else if (res.status === 400 || res.status === 403 || res.status === 429) {
+          }
+          // Fail explicitly on any server rejection (4xx/5xx) for live cloud stores so shoppers never see phantom orders
+          if (requiresServerPersistence || res.status === 400 || res.status === 403 || res.status === 429) {
             return {
               success: false,
-              error: data?.error || 'تعذر تسجيل الطلب في الخادم. يرجى مراجعة البيانات.',
+              error: data?.error || 'تعذر تسجيل الطلب في الخادم. يرجى مراجعة البيانات والمحاولة مجدداً.',
             };
           }
+        } else if (requiresServerPersistence) {
+          return {
+            success: false,
+            error: 'تعذر التواصل مع خادم الطلبات بشكل صحيح. يرجى المحاولة مرة أخرى بعد قليل.',
+          };
         }
       } catch (err: any) {
-        console.warn('API /api/createOrder offline or unreachable, using verified local order engine:', err?.message || err);
+        if (timeoutId) clearTimeout(timeoutId);
+        console.warn('API /api/createOrder request failed:', err?.message || err);
+        if (requiresServerPersistence) {
+          const isTimeout = err?.name === 'AbortError';
+          return {
+            success: false,
+            error: isTimeout
+              ? 'استغرق تأكيد الطلب وقتاً أطول من المعتاد. يرجى التحقق من اتصالك والمحاولة مجدداً.'
+              : 'تعذر الاتصال بخادم الطلبات لتأكيد طلبك. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.',
+          };
+        }
       }
     }
 
@@ -2218,7 +2265,7 @@ export class StoreManager {
       updated[idx] = {
         ...store,
         products: resolvedProducts,
-        orders: existing.orders?.length ? existing.orders : store.orders || [],
+        orders: deduplicateOrders([...(store.orders || []), ...(existing.orders || [])]),
       };
     } else {
       updated = [store, ...all];
