@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { StoreSettings, Product } from '../../types/store';
 import { DEFAULT_PRODUCTS } from '../../services/storeStorage';
 import { generateCleanStoreSlug } from '../../utils/urlRouter';
 import { normalizeArabicDigits, toWhatsAppNumber } from '../../utils/digits';
 import { requestAIGeneration } from '../../services/aiService';
 import { compressImageFile } from '../../utils/imageUploader';
+import { ALL_SAUDI_CITIES, normalizeCityName } from '../../utils/cityUtils';
+import { resolveSaudiCityGeo } from '../../utils/seoManager';
 import { 
   Store, 
   ArrowLeft, 
@@ -19,8 +21,12 @@ import {
   Loader2,
   Wand2,
   Upload,
-  Trash2
+  Trash2,
+  MapPin,
+  Search
 } from 'lucide-react';
+
+const CUSTOM_CITY_OPTION = '__custom__';
 
 interface StoreOnboardingWizardProps {
   isOpen: boolean;
@@ -47,7 +53,42 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
   const [businessType, setBusinessType] = useState('أزياء وإكسسوارات');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [currency, setCurrency] = useState('ر.س');
+  const [storeCity, setStoreCity] = useState<string>(() => {
+    const initial = (currentSettings.city || currentSettings.geoCity || '').trim();
+    if (!initial) return ALL_SAUDI_CITIES[0] || 'الرياض';
+    if (ALL_SAUDI_CITIES.includes(initial)) return initial;
+    const norm = normalizeCityName(initial);
+    const matched = ALL_SAUDI_CITIES.find((c) => normalizeCityName(c) === norm);
+    return matched || initial;
+  });
+  const [isCustomCity, setIsCustomCity] = useState<boolean>(() => {
+    const initial = (currentSettings.city || currentSettings.geoCity || '').trim();
+    if (!initial) return false;
+    if (ALL_SAUDI_CITIES.includes(initial)) return false;
+    const norm = normalizeCityName(initial);
+    return !ALL_SAUDI_CITIES.some((c) => normalizeCityName(c) === norm);
+  });
+  const [citySearch, setCitySearch] = useState('');
   const [tagline, setTagline] = useState('تسوق أحدث المنتجات المختارة بعناية مع توصيل سريع وخدمة عملاء متميزة');
+
+  const filteredCities = useMemo(() => {
+    const q = citySearch.trim();
+    if (!q) return ALL_SAUDI_CITIES;
+    const normQ = normalizeCityName(q);
+    const lowerQ = q.toLowerCase();
+    return ALL_SAUDI_CITIES.filter((c) => {
+      if (c.includes(q)) return true;
+      if (normQ && normalizeCityName(c).includes(normQ)) return true;
+      return resolveSaudiCityGeo(c).cityEn.toLowerCase().includes(lowerQ);
+    });
+  }, [citySearch]);
+
+  const selectCityOptions = useMemo(() => {
+    if (!isCustomCity && storeCity && !filteredCities.includes(storeCity)) {
+      return [storeCity, ...filteredCities];
+    }
+    return filteredCities;
+  }, [filteredCities, isCustomCity, storeCity]);
 
   // Step 2: Brand Theme
   const [primaryColor, setPrimaryColor] = useState('#0F172A');
@@ -100,6 +141,10 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
         setStepError('يرجى إدخال رقم واتساب صحيح (مع رمز الدولة مثل 9665XXXXXXXX) لاستقبال طلبات العملاء.');
         return;
       }
+      if (!storeCity.trim()) {
+        setStepError('يرجى اختيار أو إدخال مدينة المتجر للمتابعة.');
+        return;
+      }
     }
     setStepError(null);
     setStep((s) => (s + 1) as 1 | 2 | 3);
@@ -128,11 +173,15 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
     const normFreeShipping = Number(normalizeArabicDigits(String(freeShippingThreshold)));
     const normStandardShipping = Number(normalizeArabicDigits(String(standardShippingRate)));
 
+    const resolvedCity = storeCity.trim() || 'الرياض';
+
     const updatedSettings: StoreSettings = {
       ...currentSettings,
       storeName: storeName.trim() || 'متجري الجديد',
       storeSubtitle: storeSubtitle.trim(),
       businessType,
+      city: resolvedCity,
+      geoCity: resolvedCity,
       logoLetter: (logoLetter.trim() || storeName.trim().charAt(0) || 'S').toUpperCase(),
       logoUrl: logoUrl.trim() || undefined,
       tagline: tagline.trim(),
@@ -351,6 +400,107 @@ export const StoreOnboardingWizard: React.FC<StoreOnboardingWizardProps> = ({
                     <option value="USD">دولار أمريكي (USD $)</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="p-3.5 bg-stone-50/80 border border-stone-200 rounded-2xl space-y-2">
+                <label className="block font-bold text-stone-800">
+                  مدينة المتجر الرئيسية <span className="text-red-500">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={citySearch}
+                      onChange={(e) => setCitySearch(e.target.value)}
+                      placeholder="ابحث عن مدينتك (مثل: العلا، الرياض، جدة...)"
+                      className="w-full pr-8 pl-3 py-2.5 bg-white border border-stone-200 rounded-xl text-stone-900 text-xs focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                    />
+                  </div>
+
+                  <select
+                    value={isCustomCity ? CUSTOM_CITY_OPTION : storeCity}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (stepError) setStepError(null);
+                      if (val === CUSTOM_CITY_OPTION) {
+                        setIsCustomCity(true);
+                        setStoreCity('');
+                      } else {
+                        setIsCustomCity(false);
+                        setCitySearch('');
+                        setStoreCity(val);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-white border border-stone-200 rounded-xl text-stone-900 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                  >
+                    {selectCityOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                    <option value={CUSTOM_CITY_OPTION}>مدينة أخرى (إدخال يدوي)</option>
+                  </select>
+                </div>
+
+                {citySearch.trim().length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {filteredCities.slice(0, 6).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => {
+                          setIsCustomCity(false);
+                          setStoreCity(c);
+                          setCitySearch('');
+                          if (stepError) setStepError(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                          !isCustomCity && storeCity === c
+                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                    {filteredCities.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomCity(true);
+                          setStoreCity(citySearch.trim());
+                          setCitySearch('');
+                          if (stepError) setStepError(null);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer"
+                      >
+                        استخدام "{citySearch.trim()}" كمدينة مخصصة
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {isCustomCity && (
+                  <input
+                    type="text"
+                    required
+                    value={storeCity}
+                    onChange={(e) => {
+                      setStoreCity(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
+                    placeholder="اكتب اسم المدينة أو المحافظة يدوياً (مثال: العلا، ضرماء...)"
+                    className="w-full px-3.5 py-2.5 bg-white border border-blue-300 rounded-xl text-stone-900 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                  />
+                )}
+
+                <span className="text-[11px] text-stone-500 flex items-start gap-1.5 leading-relaxed">
+                  <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />
+                  <span>
+                    تُستخدم لتحديد نطاق التوصيل وعرض كباتن التوصيل النشطين في مدينتك تلقائياً لطلبات متجرك.
+                  </span>
+                </span>
               </div>
 
               <div>

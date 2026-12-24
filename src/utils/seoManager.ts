@@ -40,49 +40,227 @@ export function resolveDynamicStoreOgImage(
  */
 
 import { StoreInstance, Product, StoreSettings } from '../types/store';
+import {
+  SAUDI_CITY_COORDINATES,
+  normalizeCityName,
+  isSameSaudiCity,
+} from './cityUtils';
 
 export interface SaudiCityGeo {
   cityAr: string;
   cityEn: string;
+  nameAr?: string;
+  nameEn?: string;
   lat: number;
   lng: number;
   region: string;
 }
 
 export const SAUDI_CITIES_GEO: Record<string, SaudiCityGeo> = {
-  'الرياض': { cityAr: 'الرياض', cityEn: 'Riyadh', lat: 24.7136, lng: 46.6753, region: 'منطقة الرياض' },
-  'جدة': { cityAr: 'جدة', cityEn: 'Jeddah', lat: 21.4858, lng: 39.1925, region: 'منطقة مكة المكرمة' },
-  'مكة المكرمة': { cityAr: 'مكة المكرمة', cityEn: 'Makkah', lat: 21.3891, lng: 39.8579, region: 'منطقة مكة المكرمة' },
-  'المدينة المنورة': { cityAr: 'المدينة المنورة', cityEn: 'Madinah', lat: 24.5247, lng: 39.5692, region: 'منطقة المدينة المنورة' },
-  'الدمام': { cityAr: 'الدمام', cityEn: 'Dammam', lat: 26.4207, lng: 50.0888, region: 'المنطقة الشرقية' },
-  'الخبر': { cityAr: 'الخبر', cityEn: 'Khobar', lat: 26.2172, lng: 50.1971, region: 'المنطقة الشرقية' },
-  'الظهران': { cityAr: 'الظهران', cityEn: 'Dhahran', lat: 26.2361, lng: 50.0393, region: 'المنطقة الشرقية' },
-  'الأحساء': { cityAr: 'الأحساء', cityEn: 'Al Ahsa', lat: 25.3835, lng: 49.5864, region: 'المنطقة الشرقية' },
-  'بريدة': { cityAr: 'بريدة', cityEn: 'Buraidah', lat: 26.3260, lng: 43.9750, region: 'منطقة القصيم' },
-  'عنيزة': { cityAr: 'عنيزة', cityEn: 'Unaizah', lat: 26.0843, lng: 43.9936, region: 'منطقة القصيم' },
-  'تبوك': { cityAr: 'تبوك', cityEn: 'Tabuk', lat: 28.3835, lng: 36.5662, region: 'منطقة تبوك' },
-  'حائل': { cityAr: 'حائل', cityEn: 'Hail', lat: 27.5114, lng: 41.7208, region: 'منطقة حائل' },
-  'أبها': { cityAr: 'أبها', cityEn: 'Abha', lat: 18.2164, lng: 42.5053, region: 'منطقة عسير' },
-  'خميس مشيط': { cityAr: 'خميس مشيط', cityEn: 'Khamis Mushait', lat: 18.3064, lng: 42.7292, region: 'منطقة عسير' },
-  'جازان': { cityAr: 'جازان', cityEn: 'Jazan', lat: 16.8894, lng: 42.5511, region: 'منطقة جازان' },
-  'نجران': { cityAr: 'نجران', cityEn: 'Najran', lat: 17.4924, lng: 44.1277, region: 'منطقة نجران' },
-  'الطائف': { cityAr: 'الطائف', cityEn: 'Taif', lat: 21.2854, lng: 40.4222, region: 'منطقة مكة المكرمة' },
-  'ينبع': { cityAr: 'ينبع', cityEn: 'Yanbu', lat: 24.0895, lng: 38.0618, region: 'منطقة المدينة المنورة' },
-  'الجبيل': { cityAr: 'الجبيل', cityEn: 'Jubail', lat: 27.0046, lng: 49.6606, region: 'المنطقة الشرقية' },
+  'الرياض': { cityAr: 'الرياض', cityEn: 'Riyadh', nameAr: 'الرياض', nameEn: 'Riyadh', lat: 24.7136, lng: 46.6753, region: 'منطقة الرياض' },
+  'جدة': { cityAr: 'جدة', cityEn: 'Jeddah', nameAr: 'جدة', nameEn: 'Jeddah', lat: 21.4858, lng: 39.1925, region: 'منطقة مكة المكرمة' },
+  'مكة المكرمة': { cityAr: 'مكة المكرمة', cityEn: 'Makkah', nameAr: 'مكة المكرمة', nameEn: 'Makkah', lat: 21.3891, lng: 39.8579, region: 'منطقة مكة المكرمة' },
+  'المدينة المنورة': { cityAr: 'المدينة المنورة', cityEn: 'Madinah', nameAr: 'المدينة المنورة', nameEn: 'Madinah', lat: 24.5247, lng: 39.5692, region: 'منطقة المدينة المنورة' },
+  'العلا': { cityAr: 'العلا', cityEn: 'AlUla', nameAr: 'العلا', nameEn: 'AlUla', lat: 26.6167, lng: 37.9167, region: 'منطقة المدينة المنورة' },
+  'الدمام': { cityAr: 'الدمام', cityEn: 'Dammam', nameAr: 'الدمام', nameEn: 'Dammam', lat: 26.4207, lng: 50.0888, region: 'المنطقة الشرقية' },
+  'الخبر': { cityAr: 'الخبر', cityEn: 'Khobar', nameAr: 'الخبر', nameEn: 'Khobar', lat: 26.2172, lng: 50.1971, region: 'المنطقة الشرقية' },
+  'الظهران': { cityAr: 'الظهران', cityEn: 'Dhahran', nameAr: 'الظهران', nameEn: 'Dhahran', lat: 26.2361, lng: 50.0393, region: 'المنطقة الشرقية' },
+  'الأحساء': { cityAr: 'الأحساء', cityEn: 'Al Ahsa', nameAr: 'الأحساء', nameEn: 'Al Ahsa', lat: 25.3835, lng: 49.5864, region: 'المنطقة الشرقية' },
+  'بريدة': { cityAr: 'بريدة', cityEn: 'Buraidah', nameAr: 'بريدة', nameEn: 'Buraidah', lat: 26.3260, lng: 43.9750, region: 'منطقة القصيم' },
+  'عنيزة': { cityAr: 'عنيزة', cityEn: 'Unaizah', nameAr: 'عنيزة', nameEn: 'Unaizah', lat: 26.0843, lng: 43.9936, region: 'منطقة القصيم' },
+  'تبوك': { cityAr: 'تبوك', cityEn: 'Tabuk', nameAr: 'تبوك', nameEn: 'Tabuk', lat: 28.3835, lng: 36.5662, region: 'منطقة تبوك' },
+  'حائل': { cityAr: 'حائل', cityEn: 'Hail', nameAr: 'حائل', nameEn: 'Hail', lat: 27.5114, lng: 41.7208, region: 'منطقة حائل' },
+  'أبها': { cityAr: 'أبها', cityEn: 'Abha', nameAr: 'أبها', nameEn: 'Abha', lat: 18.2164, lng: 42.5053, region: 'منطقة عسير' },
+  'خميس مشيط': { cityAr: 'خميس مشيط', cityEn: 'Khamis Mushait', nameAr: 'خميس مشيط', nameEn: 'Khamis Mushait', lat: 18.3064, lng: 42.7292, region: 'منطقة عسير' },
+  'جازان': { cityAr: 'جازان', cityEn: 'Jazan', nameAr: 'جازان', nameEn: 'Jazan', lat: 16.8894, lng: 42.5511, region: 'منطقة جازان' },
+  'نجران': { cityAr: 'نجران', cityEn: 'Najran', nameAr: 'نجران', nameEn: 'Najran', lat: 17.4924, lng: 44.1277, region: 'منطقة نجران' },
+  'الطائف': { cityAr: 'الطائف', cityEn: 'Taif', nameAr: 'الطائف', nameEn: 'Taif', lat: 21.2854, lng: 40.4222, region: 'منطقة مكة المكرمة' },
+  'ينبع': { cityAr: 'ينبع', cityEn: 'Yanbu', nameAr: 'ينبع', nameEn: 'Yanbu', lat: 24.0895, lng: 38.0618, region: 'منطقة المدينة المنورة' },
+  'الجبيل': { cityAr: 'الجبيل', cityEn: 'Jubail', nameAr: 'الجبيل', nameEn: 'Jubail', lat: 27.0046, lng: 49.6606, region: 'المنطقة الشرقية' },
 };
 
+const SAUDI_CITY_EXTENDED_META: Record<string, { cityEn: string; region: string }> = {
+  'الرياض': { cityEn: 'Riyadh', region: 'منطقة الرياض' },
+  'جدة': { cityEn: 'Jeddah', region: 'منطقة مكة المكرمة' },
+  'مكة المكرمة': { cityEn: 'Makkah', region: 'منطقة مكة المكرمة' },
+  'المدينة المنورة': { cityEn: 'Madinah', region: 'منطقة المدينة المنورة' },
+  'العلا': { cityEn: 'AlUla', region: 'منطقة المدينة المنورة' },
+  'الدمام': { cityEn: 'Dammam', region: 'المنطقة الشرقية' },
+  'الخبر': { cityEn: 'Khobar', region: 'المنطقة الشرقية' },
+  'الظهران': { cityEn: 'Dhahran', region: 'المنطقة الشرقية' },
+  'الأحساء': { cityEn: 'Al Ahsa', region: 'المنطقة الشرقية' },
+  'القطيف': { cityEn: 'Qatif', region: 'المنطقة الشرقية' },
+  'الجبيل': { cityEn: 'Jubail', region: 'المنطقة الشرقية' },
+  'حفر الباطن': { cityEn: 'Hafr Al-Batin', region: 'المنطقة الشرقية' },
+  'الخرج': { cityEn: 'Al-Kharj', region: 'منطقة الرياض' },
+  'الدوادمي': { cityEn: 'Dawadmi', region: 'منطقة الرياض' },
+  'بريدة (القصيم)': { cityEn: 'Buraidah', region: 'منطقة القصيم' },
+  'عنيزة': { cityEn: 'Unaizah', region: 'منطقة القصيم' },
+  'الرس': { cityEn: 'Ar Rass', region: 'منطقة القصيم' },
+  'حائل': { cityEn: 'Hail', region: 'منطقة حائل' },
+  'أبها': { cityEn: 'Abha', region: 'منطقة عسير' },
+  'خميس مشيط': { cityEn: 'Khamis Mushait', region: 'منطقة عسير' },
+  'محايل عسير': { cityEn: 'Muhayil Asir', region: 'منطقة عسير' },
+  'بيشة': { cityEn: 'Bisha', region: 'منطقة عسير' },
+  'جازان': { cityEn: 'Jazan', region: 'منطقة جازان' },
+  'صبيا': { cityEn: 'Sabya', region: 'منطقة جازان' },
+  'أبو عريش': { cityEn: 'Abu Arish', region: 'منطقة جازان' },
+  'صامطة': { cityEn: 'Samtah', region: 'منطقة جازان' },
+  'نجران': { cityEn: 'Najran', region: 'منطقة نجران' },
+  'شرورة': { cityEn: 'Sharurah', region: 'منطقة نجران' },
+  'تبوك': { cityEn: 'Tabuk', region: 'منطقة تبوك' },
+  'ينبع': { cityEn: 'Yanbu', region: 'منطقة المدينة المنورة' },
+  'الطائف': { cityEn: 'Taif', region: 'منطقة مكة المكرمة' },
+  'عرعر': { cityEn: 'Arar', region: 'منطقة الحدود الشمالية' },
+  'سكاكا': { cityEn: 'Sakaka', region: 'منطقة الجوف' },
+  'القريات': { cityEn: 'Qurayyat', region: 'منطقة الجوف' },
+  'وادي الدواسر': { cityEn: 'Wadi Al-Dawasir', region: 'منطقة الرياض' },
+  'الباحة': { cityEn: 'Al Baha', region: 'منطقة الباحة' },
+  'بلجرشي': { cityEn: 'Baljurashi', region: 'منطقة الباحة' },
+  'القنفذة': { cityEn: 'Al Qunfudhah', region: 'منطقة مكة المكرمة' },
+  'رابغ': { cityEn: 'Rabigh', region: 'منطقة مكة المكرمة' },
+  'الليث': { cityEn: 'Al Lith', region: 'منطقة مكة المكرمة' },
+  'المجمعة': { cityEn: 'Al Majmaah', region: 'منطقة الرياض' },
+  'الزلفي': { cityEn: 'Al Zulfi', region: 'منطقة الرياض' },
+  'شقراء': { cityEn: 'Shaqra', region: 'منطقة الرياض' },
+  'الأفلاج': { cityEn: 'Al Aflaj', region: 'منطقة الرياض' },
+  'الخفجي': { cityEn: 'Khafji', region: 'المنطقة الشرقية' },
+  'بقيق': { cityEn: 'Buqayq', region: 'المنطقة الشرقية' },
+  'رأس تنورة': { cityEn: 'Ras Tanura', region: 'المنطقة الشرقية' },
+  'النعيرية': { cityEn: 'Nairyah', region: 'المنطقة الشرقية' },
+  'البكيرية': { cityEn: 'Al Bukayriyah', region: 'منطقة القصيم' },
+  'المذنب': { cityEn: 'Al Mithnab', region: 'منطقة القصيم' },
+  'ضباء': { cityEn: 'Duba', region: 'منطقة تبوك' },
+  'أملج': { cityEn: 'Umluj', region: 'منطقة تبوك' },
+  'الوجه': { cityEn: 'Al Wajh', region: 'منطقة تبوك' },
+  'حقل': { cityEn: 'Haql', region: 'منطقة تبوك' },
+  'رفحاء': { cityEn: 'Rafha', region: 'منطقة الحدود الشمالية' },
+  'طريف': { cityEn: 'Turaif', region: 'منطقة الحدود الشمالية' },
+  'دومة الجندل': { cityEn: 'Dumat Al-Jandal', region: 'منطقة الجوف' },
+  'طبرجل': { cityEn: 'Tubarjal', region: 'منطقة الجوف' },
+  'أحد رفيدة': { cityEn: 'Ahad Rafidah', region: 'منطقة عسير' },
+  'النماص': { cityEn: 'Al Namas', region: 'منطقة عسير' },
+  'تنومة': { cityEn: 'Tanomah', region: 'منطقة عسير' },
+  'الدرب': { cityEn: 'Ad Darb', region: 'منطقة جازان' },
+  'بيش': { cityEn: 'Baysh', region: 'منطقة جازان' },
+  'الخرمة': { cityEn: 'Al Khurma', region: 'منطقة مكة المكرمة' },
+  'تربة': { cityEn: 'Turubah', region: 'منطقة مكة المكرمة' },
+  'رنية': { cityEn: 'Ranyah', region: 'منطقة مكة المكرمة' },
+  'المزاحمية': { cityEn: 'Al Muzahimiyah', region: 'منطقة الرياض' },
+  'حوطة بني تميم': { cityEn: 'Hotat Bani Tamim', region: 'منطقة الرياض' },
+  'السليل': { cityEn: 'As Sulayyil', region: 'منطقة الرياض' },
+  'الغاط': { cityEn: 'Al Ghat', region: 'منطقة الرياض' },
+  'ثادق': { cityEn: 'Thadiq', region: 'منطقة الرياض' },
+  'حريملاء': { cityEn: 'Huraymila', region: 'منطقة الرياض' },
+  'الدرعية': { cityEn: 'Diriyah', region: 'منطقة الرياض' },
+  'بدر': { cityEn: 'Badr', region: 'منطقة المدينة المنورة' },
+  'خيبر': { cityEn: 'Khaybar', region: 'منطقة المدينة المنورة' },
+  'مهد الذهب': { cityEn: 'Mahd Adh Dhahab', region: 'منطقة المدينة المنورة' },
+  'الجبيل الصناعية': { cityEn: 'Jubail Industrial City', region: 'المنطقة الشرقية' },
+  'القيصومة': { cityEn: 'Qaisumah', region: 'المنطقة الشرقية' },
+};
+
+function normalizeEnglishCity(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function buildResolvedCityGeo(
+  cityAr: string,
+  coords: { lat: number; lng: number },
+  meta?: { cityEn: string; region: string }
+): SaudiCityGeo & { nameAr: string; nameEn: string } {
+  const cityEn = meta?.cityEn || cityAr;
+  const region = meta?.region || 'المملكة العربية السعودية';
+  return {
+    cityAr,
+    cityEn,
+    nameAr: cityAr,
+    nameEn: cityEn,
+    lat: coords.lat,
+    lng: coords.lng,
+    region,
+  };
+}
+
 /**
- * Resolves GEO coordinates for a given Saudi city string
+ * Resolves GEO coordinates and metadata for any Saudi city string across
+ * SAUDI_CITIES_GEO and all 79+ cities in SAUDI_CITY_COORDINATES.
  */
-export function resolveSaudiCityGeo(cityName?: string): SaudiCityGeo {
-  if (!cityName) return SAUDI_CITIES_GEO['الرياض'];
+export function resolveSaudiCityGeo(
+  cityName?: string
+): SaudiCityGeo & { nameAr: string; nameEn: string } {
+  const defaultRiyadh = buildResolvedCityGeo(
+    SAUDI_CITIES_GEO['الرياض'].cityAr,
+    { lat: SAUDI_CITIES_GEO['الرياض'].lat, lng: SAUDI_CITIES_GEO['الرياض'].lng },
+    { cityEn: SAUDI_CITIES_GEO['الرياض'].cityEn, region: SAUDI_CITIES_GEO['الرياض'].region }
+  );
+
+  if (!cityName || !cityName.trim()) return defaultRiyadh;
+
   const clean = cityName.trim();
+  const normInput = normalizeCityName(clean);
+  const normEnInput = normalizeEnglishCity(clean);
+
+  // 1. Exact key match in SAUDI_CITIES_GEO
+  if (SAUDI_CITIES_GEO[clean]) {
+    const entry = SAUDI_CITIES_GEO[clean];
+    return buildResolvedCityGeo(entry.cityAr, { lat: entry.lat, lng: entry.lng }, {
+      cityEn: entry.cityEn,
+      region: entry.region,
+    });
+  }
+
+  // 2. Exact key match in SAUDI_CITY_COORDINATES (all 79+ Saudi cities)
+  if (SAUDI_CITY_COORDINATES[clean]) {
+    return buildResolvedCityGeo(
+      clean,
+      SAUDI_CITY_COORDINATES[clean],
+      SAUDI_CITY_EXTENDED_META[clean]
+    );
+  }
+
+  // 3. Exact normalized Arabic or English match in SAUDI_CITIES_GEO
   for (const [key, val] of Object.entries(SAUDI_CITIES_GEO)) {
-    if (clean.includes(key) || key.includes(clean) || clean.toLowerCase() === val.cityEn.toLowerCase()) {
-      return val;
+    if (
+      (normInput && normalizeCityName(key) === normInput) ||
+      (normEnInput && normalizeEnglishCity(val.cityEn) === normEnInput)
+    ) {
+      return buildResolvedCityGeo(val.cityAr, { lat: val.lat, lng: val.lng }, {
+        cityEn: val.cityEn,
+        region: val.region,
+      });
     }
   }
-  return SAUDI_CITIES_GEO['الرياض'];
+
+  // 4. Exact normalized Arabic or English match in SAUDI_CITY_COORDINATES
+  for (const [key, coords] of Object.entries(SAUDI_CITY_COORDINATES)) {
+    const meta = SAUDI_CITY_EXTENDED_META[key];
+    if (
+      (normInput && normalizeCityName(key) === normInput) ||
+      (normEnInput && meta?.cityEn && normalizeEnglishCity(meta.cityEn) === normEnInput)
+    ) {
+      return buildResolvedCityGeo(key, coords, meta);
+    }
+  }
+
+  // 5. Fuzzy equivalence via isSameSaudiCity across SAUDI_CITY_COORDINATES then SAUDI_CITIES_GEO
+  for (const [key, coords] of Object.entries(SAUDI_CITY_COORDINATES)) {
+    if (isSameSaudiCity(key, clean)) {
+      return buildResolvedCityGeo(key, coords, SAUDI_CITY_EXTENDED_META[key]);
+    }
+  }
+
+  for (const [key, val] of Object.entries(SAUDI_CITIES_GEO)) {
+    if (isSameSaudiCity(key, clean)) {
+      return buildResolvedCityGeo(val.cityAr, { lat: val.lat, lng: val.lng }, {
+        cityEn: val.cityEn,
+        region: val.region,
+      });
+    }
+  }
+
+  // 6. Unrecognized city fallback: default to Riyadh coordinates & metadata
+  return defaultRiyadh;
 }
 
 function setMetaTag(nameOrProperty: string, content: string, isProperty = false): void {

@@ -19,7 +19,6 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenPolicies, 
   onOpenTracker, 
   onOpenBrandStudio,
-  onOpenCaptainPortal,
   isStoreOwner = false
 }) => {
   const brand = settings.brandTheme || {
@@ -211,20 +210,6 @@ export const Footer: React.FC<FooterProps> = ({
                   السياسات والشحن والضمان
                 </button>
               </li>
-              {isStoreOwner && onOpenCaptainPortal && (
-                <li>
-                  <button
-                    type="button"
-                    onClick={onOpenCaptainPortal}
-                    className="text-emerald-300 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>بوابة كباتن التوصيل</span>
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/20 text-emerald-200 font-bold">
-                      جديد
-                    </span>
-                  </button>
-                </li>
-              )}
               {isStoreOwner && onOpenBrandStudio && (
                 <li>
                   <button

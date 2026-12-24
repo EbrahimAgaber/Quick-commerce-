@@ -1,18 +1,25 @@
 import * as crypto from 'crypto';
-import { getAdminFirestore } from '../_firebaseAdmin.js';
+import { getAdminAuth, getAdminFirestore, hasFirebaseAdminCredentials } from '../_firebaseAdmin.js';
 import { evaluateRateLimit, getClientIp, handleCors, setRateLimitHeaders } from '../_security.js';
+import { isSameSaudiCity } from '../../src/utils/cityUtils.js';
 
 function normalizeArabicDigits(str: string): string {
-  const arabicIndic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  let res = String(str || '');
-  for (let i = 0; i < 10; i++) {
-    res = res.replaceAll(arabicIndic[i], String(i));
-  }
-  return res;
+  return String(str || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
 }
 
 function normalizePhoneDigits(phone: string): string {
   return normalizeArabicDigits(phone).replace(/\D/g, '');
+}
+
+function normalizeActivationCode(code: string): string {
+  return normalizeArabicDigits(String(code || ''))
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
 }
 
 function phoneMatches(a: string, b: string): boolean {
@@ -26,14 +33,66 @@ function phoneMatches(a: string, b: string): boolean {
   return false;
 }
 
+const MIN_ACTIVATION_CODE_LENGTH = 4;
+
 function safeCodeEquals(a: string, b: string): boolean {
-  const ca = String(a || '').trim().toUpperCase();
-  const cb = String(b || '').trim().toUpperCase();
-  if (!ca || !cb) return false;
+  const ca = normalizeActivationCode(a);
+  const cb = normalizeActivationCode(b);
+  if (
+    !ca ||
+    !cb ||
+    ca.length < MIN_ACTIVATION_CODE_LENGTH ||
+    cb.length < MIN_ACTIVATION_CODE_LENGTH
+  ) {
+    return false;
+  }
   const bufA = Buffer.from(ca, 'utf8');
   const bufB = Buffer.from(cb, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function pickBestCaptainMatch(
+  matches: Array<{ ref: any; data: Record<string, any> }>,
+  enteredCode?: string
+): { ref: any; data: Record<string, any> } | null {
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0];
+
+  const statusRank = (status: unknown): number => {
+    if (status === 'active') return 3;
+    if (status === 'pending_activation') return 2;
+    if (status === 'suspended') return 1;
+    return 0;
+  };
+
+  const sortByPriority = (list: Array<{ ref: any; data: Record<string, any> }>) =>
+    [...list].sort((a, b) => {
+      const rankDiff = statusRank(b.data.status) - statusRank(a.data.status);
+      if (rankDiff !== 0) return rankDiff;
+      return String(b.data.registeredAt || '').localeCompare(String(a.data.registeredAt || ''));
+    });
+
+  if (enteredCode) {
+    const codeMatches = matches.filter((m) => safeCodeEquals(enteredCode, m.data.activationCode));
+    if (codeMatches.length > 0) {
+      return sortByPriority(codeMatches)[0];
+    }
+  }
+
+  return sortByPriority(matches)[0];
+}
+
+function parseRequestBody(rawBody: any): Record<string, any> {
+  if (typeof rawBody === 'string') {
+    try {
+      const parsed = JSON.parse(rawBody);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return rawBody && typeof rawBody === 'object' ? rawBody : {};
 }
 
 function generateSecureActivationCode(): string {
@@ -53,11 +112,49 @@ function toSafeCaptainView(captain: Record<string, any>, includeCode: boolean = 
 }
 
 /**
- * Public Server-Authoritative Captain Portal API (/api/captain/portal)
- * Completes the end-to-end driver onboarding & login cycle across any device:
- *  - action: 'register' -> Driver submits join request -> saved directly to Firestore as 'pending_activation'
- *  - action: 'login'    -> Driver signs in with Phone + Activation Code (verified against Firestore)
- *  - action: 'activate' -> Pending driver enters activation code received from Platform Owner
+ * Strict allowlist view returned to authenticated merchants browsing active drivers in their city.
+ * NEVER exposes activationCode, iban, idNumber, or earnings/commission totals.
+ */
+function toMerchantSafeCaptainView(captain: Record<string, any>) {
+  return {
+    id: String(captain.id || ''),
+    name: String(captain.name || ''),
+    phone: String(captain.phone || ''),
+    city: String(captain.city || ''),
+    vehicleType: ['car', 'motorcycle', 'van'].includes(captain.vehicleType)
+      ? captain.vehicleType
+      : 'car',
+    status: 'active' as const,
+    completedDeliveries: Number(captain.completedDeliveries || 0),
+    ...(typeof captain.rating === 'number' ? { rating: captain.rating } : {}),
+    isAvailable: captain.isAvailable !== false,
+    ...(captain.lastActiveAt ? { lastActiveAt: String(captain.lastActiveAt) } : {}),
+  };
+}
+
+function extractCityQueryParam(req: any): string {
+  const fromQuery = req?.query?.city;
+  if (typeof fromQuery === 'string') {
+    return fromQuery.trim();
+  }
+  if (Array.isArray(fromQuery) && typeof fromQuery[0] === 'string') {
+    return fromQuery[0].trim();
+  }
+  const rawUrl = String(req?.url || '');
+  const queryIdx = rawUrl.indexOf('?');
+  if (queryIdx >= 0) {
+    const params = new URLSearchParams(rawUrl.slice(queryIdx + 1));
+    return String(params.get('city') || '').trim();
+  }
+  return '';
+}
+
+/**
+ * Server-Authoritative Captain Portal API (/api/captain/portal & /api/captains/active)
+ *  - GET  ?city=<city>   -> Authenticated merchant fetches sanitized active drivers matched strictly by city
+ *  - POST action: 'register' -> Driver submits join request -> saved directly to Firestore as 'pending_activation'
+ *  - POST action: 'login'    -> Driver signs in with Phone + Activation Code (verified against Firestore)
+ *  - POST action: 'activate' -> Pending driver enters activation code received from Platform Owner
  */
 export default async function handler(req: any, res: any) {
   if (!handleCors(req, res)) {
@@ -65,18 +162,102 @@ export default async function handler(req: any, res: any) {
     return res.status(403).json({ error: 'Origin not allowed.', success: false });
   }
 
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed. Use POST.', success: false });
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method Not Allowed. Use GET or POST.', success: false });
   }
 
   const clientIp = getClientIp(req);
+  const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+
+  if (req.method === 'GET') {
+    const rateLimit = await evaluateRateLimit(`captain_portal_list_${clientIp}`, 60, 10 * 60 * 1000);
+    setRateLimitHeaders(res, rateLimit);
+    if (!rateLimit.allowed) {
+      return res.status(429).json({ error: 'طلبات كثيرة جداً. يرجى الانتظار بضع دقائق.', success: false });
+    }
+
+    const authHeader = req.headers?.authorization || req.headers?.Authorization;
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Authentication required.', success: false });
+    }
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required.', success: false });
+    }
+    try {
+      await getAdminAuth().verifyIdToken(token);
+    } catch {
+      return res.status(401).json({ error: 'Invalid or expired authentication token.', success: false });
+    }
+
+    const requestedCity = extractCityQueryParam(req);
+    if (!requestedCity) {
+      return res.status(400).json({
+        success: false,
+        error: 'يرجى تحديد المدينة لعرض كباتن التوصيل النشطين.',
+      });
+    }
+
+    if (!hasFirebaseAdminCredentials() && !isTestEnv) {
+      return res.status(503).json({
+        success: false,
+        code: 'ADMIN_CREDENTIALS_MISSING',
+        error: 'خدمة بوابة الكباتن غير مهيأة حالياً على الخادم (بيانات اعتماد Firebase Admin مفقودة). يرجى التواصل مع إدارة المنصة.',
+      });
+    }
+
+    try {
+      const db = getAdminFirestore();
+      const captainsCol = db.collection('captains');
+      const snap = await captainsCol.where('status', '==', 'active').get();
+      const rawCaptains: Record<string, any>[] = [];
+
+      if (typeof (snap as any)?.forEach === 'function') {
+        (snap as any).forEach((docSnap: any) => {
+          const d = typeof docSnap?.data === 'function' ? docSnap.data() || {} : (docSnap || {});
+          rawCaptains.push({ ...d, id: d.id || docSnap?.id });
+        });
+      } else if (Array.isArray((snap as any)?.docs)) {
+        for (const docSnap of (snap as any).docs) {
+          const d = typeof docSnap?.data === 'function' ? docSnap.data() || {} : (docSnap || {});
+          rawCaptains.push({ ...d, id: d.id || docSnap?.id });
+        }
+      }
+
+      const matchedCaptains = rawCaptains
+        .filter((c) => c.status === 'active' && isSameSaudiCity(c.city, requestedCity))
+        .sort((a, b) => Number(b.completedDeliveries || 0) - Number(a.completedDeliveries || 0))
+        .map((c) => toMerchantSafeCaptainView(c));
+
+      return res.status(200).json({
+        success: true,
+        city: requestedCity,
+        captains: matchedCaptains,
+      });
+    } catch (err: any) {
+      console.error('captainPortal GET active captains error:', err);
+      return res.status(500).json({
+        error: 'حدث خطأ في الخادم أثناء جلب قائمة الكباتن النشطين.',
+        success: false,
+      });
+    }
+  }
+
   const rateLimit = await evaluateRateLimit(`captain_portal_${clientIp}`, 25, 10 * 60 * 1000);
   setRateLimitHeaders(res, rateLimit);
   if (!rateLimit.allowed) {
     return res.status(429).json({ error: 'طلبات كثيرة جداً. يرجى الانتظار بضع دقائق.', success: false });
   }
 
-  const body = req.body || {};
+  if (!hasFirebaseAdminCredentials() && !isTestEnv) {
+    return res.status(503).json({
+      success: false,
+      code: 'ADMIN_CREDENTIALS_MISSING',
+      error: 'خدمة بوابة الكباتن غير مهيأة حالياً على الخادم (بيانات اعتماد Firebase Admin مفقودة). يرجى التواصل مع إدارة المنصة.',
+    });
+  }
+
+  const body = parseRequestBody(req.body);
   const action = String(body.action || '').trim().toLowerCase();
   const db = getAdminFirestore();
   const captainsCol = db.collection('captains');
@@ -150,22 +331,27 @@ export default async function handler(req: any, res: any) {
 
     if (action === 'login') {
       const cleanPhone = normalizePhoneDigits(String(body.phone || ''));
-      const enteredCode = String(body.activationCode || '').trim().toUpperCase();
+      const enteredCode = normalizeActivationCode(String(body.activationCode || ''));
 
-      if (cleanPhone.length < 8) {
+      if (cleanPhone.length < 8 || cleanPhone.length > 20) {
         return res.status(400).json({ error: 'يرجى إدخال رقم الجوال المسجل.', success: false });
       }
 
       const allSnap = await captainsCol.get();
-      let matchedDocRef: any = null;
-      let matchedCaptain: any = null;
+      const phoneMatchesList: Array<{ ref: any; data: Record<string, any> }> = [];
       allSnap.forEach((docSnap: any) => {
         const d = docSnap.data() || {};
-        if (!matchedCaptain && phoneMatches(d.phone || '', cleanPhone)) {
-          matchedDocRef = docSnap.ref;
-          matchedCaptain = { ...d, id: d.id || docSnap.id };
+        if (phoneMatches(d.phone || '', cleanPhone)) {
+          phoneMatchesList.push({
+            ref: docSnap.ref,
+            data: { ...d, id: d.id || docSnap.id },
+          });
         }
       });
+
+      const bestMatch = pickBestCaptainMatch(phoneMatchesList, enteredCode);
+      const matchedDocRef: any = bestMatch?.ref || null;
+      const matchedCaptain: any = bestMatch?.data || null;
 
       if (!matchedCaptain) {
         return res.status(404).json({
@@ -191,7 +377,17 @@ export default async function handler(req: any, res: any) {
             captain: toSafeCaptainView(matchedCaptain, false),
           });
         }
-        if (!safeCodeEquals(enteredCode, matchedCaptain.activationCode)) {
+        const storedCode = normalizeActivationCode(String(matchedCaptain.activationCode || ''));
+        if (storedCode.length < MIN_ACTIVATION_CODE_LENGTH) {
+          return res.status(403).json({
+            error: 'حسابك لا يزال بانتظار موافقة إدارة المنصة وإصدار كود التفعيل الرسمي.',
+            success: false,
+          });
+        }
+        if (
+          enteredCode.length < MIN_ACTIVATION_CODE_LENGTH ||
+          !safeCodeEquals(enteredCode, storedCode)
+        ) {
           return res.status(403).json({
             error: 'كود التفعيل غير صحيح. يرجى انتظار كود التفعيل الرسمي من إدارة المنصة.',
             success: false,
@@ -199,18 +395,33 @@ export default async function handler(req: any, res: any) {
         }
         await matchedDocRef.update({
           status: 'active',
-          activatedAt: nowIso,
+          activatedAt: matchedCaptain.activatedAt || nowIso,
           lastActiveAt: nowIso,
         });
-        const activated = { ...matchedCaptain, status: 'active', activatedAt: nowIso, lastActiveAt: nowIso };
+        const activated = {
+          ...matchedCaptain,
+          status: 'active',
+          activatedAt: matchedCaptain.activatedAt || nowIso,
+          lastActiveAt: nowIso,
+        };
         return res.status(200).json({
           success: true,
           captain: toSafeCaptainView(activated, true),
         });
       }
 
+      if (matchedCaptain.status !== 'active') {
+        return res.status(403).json({
+          error: 'حالة حساب الكابتن غير مفعّلة حالياً. يرجى التواصل مع إدارة المنصة.',
+          success: false,
+        });
+      }
+
       // Active captain: require matching activation code to prevent phone-only takeover
-      if (!enteredCode || !safeCodeEquals(enteredCode, matchedCaptain.activationCode)) {
+      if (
+        enteredCode.length < MIN_ACTIVATION_CODE_LENGTH ||
+        !safeCodeEquals(enteredCode, matchedCaptain.activationCode)
+      ) {
         return res.status(403).json({
           error: 'يرجى إدخال كود التفعيل الصحيح الخاص بحسابك لتسجيل الدخول.',
           success: false,
@@ -227,10 +438,14 @@ export default async function handler(req: any, res: any) {
     if (action === 'activate') {
       const captainId = String(body.captainId || '').trim();
       const cleanPhone = normalizePhoneDigits(String(body.phone || ''));
-      const enteredCode = String(body.activationCode || '').trim().toUpperCase();
+      const enteredCode = normalizeActivationCode(String(body.activationCode || ''));
 
-      if (!enteredCode) {
+      if (!enteredCode || enteredCode.length < MIN_ACTIVATION_CODE_LENGTH) {
         return res.status(400).json({ error: 'يرجى إدخال كود التفعيل الممنوح من إدارة المنصة.', success: false });
+      }
+
+      if (!captainId && (cleanPhone.length < 8 || cleanPhone.length > 20)) {
+        return res.status(400).json({ error: 'يرجى تحديد معرف الكابتن أو إدخال رقم الجوال المسجل.', success: false });
       }
 
       let docRef: any = null;
@@ -246,13 +461,21 @@ export default async function handler(req: any, res: any) {
 
       if (!captain && cleanPhone.length >= 8) {
         const allSnap = await captainsCol.get();
+        const phoneMatchesList: Array<{ ref: any; data: Record<string, any> }> = [];
         allSnap.forEach((docSnap: any) => {
           const d = docSnap.data() || {};
-          if (!captain && phoneMatches(d.phone || '', cleanPhone)) {
-            docRef = docSnap.ref;
-            captain = { ...d, id: d.id || docSnap.id };
+          if (phoneMatches(d.phone || '', cleanPhone)) {
+            phoneMatchesList.push({
+              ref: docSnap.ref,
+              data: { ...d, id: d.id || docSnap.id },
+            });
           }
         });
+        const bestMatch = pickBestCaptainMatch(phoneMatchesList, enteredCode);
+        if (bestMatch) {
+          docRef = bestMatch.ref;
+          captain = bestMatch.data;
+        }
       }
 
       if (!captain) {
@@ -263,7 +486,15 @@ export default async function handler(req: any, res: any) {
         return res.status(403).json({ error: 'تم إيقاف حسابك مؤقتاً من قبل إدارة المنصة.', success: false });
       }
 
-      if (!safeCodeEquals(enteredCode, captain.activationCode)) {
+      const storedCode = normalizeActivationCode(String(captain.activationCode || ''));
+      if (storedCode.length < MIN_ACTIVATION_CODE_LENGTH) {
+        return res.status(403).json({
+          error: 'حسابك لا يزال بانتظار موافقة إدارة المنصة وإصدار كود التفعيل الرسمي.',
+          success: false,
+        });
+      }
+
+      if (!safeCodeEquals(enteredCode, storedCode)) {
         return res.status(403).json({
           error: 'كود التفعيل غير صحيح. يرجى التأكد من الكود المرسل إليك من إدارة المنصة.',
           success: false,
@@ -271,15 +502,16 @@ export default async function handler(req: any, res: any) {
       }
 
       const nowIso = new Date().toISOString();
+      const activatedAt = captain.activatedAt || nowIso;
       await docRef.update({
         status: 'active',
-        activatedAt: captain.activatedAt || nowIso,
+        activatedAt,
         lastActiveAt: nowIso,
       });
 
       return res.status(200).json({
         success: true,
-        captain: toSafeCaptainView({ ...captain, status: 'active', lastActiveAt: nowIso }, true),
+        captain: toSafeCaptainView({ ...captain, status: 'active', activatedAt, lastActiveAt: nowIso }, true),
       });
     }
 

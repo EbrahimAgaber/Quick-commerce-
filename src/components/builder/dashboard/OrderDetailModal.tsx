@@ -13,10 +13,16 @@ import {
   ExternalLink,
   Zap,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  MapPin,
+  Star,
+  ShieldCheck,
+  Send
 } from 'lucide-react';
 import { AuthService } from '../../../services/authService';
 import { CarrierService } from '../../../services/carrierService';
+import { CaptainService, CityCaptain } from '../../../services/captainService';
+import { isSameSaudiCity } from '../../../utils/cityUtils';
 import type { PrintDocumentFormat } from '../../storefront/InvoiceModal';
 import { ProductImage } from '../../common/ProductImage';
 import { apiUrl } from '../../../utils/apiUrl';
@@ -35,7 +41,10 @@ interface OrderDetailModalProps {
     labelUrl?: string;
     estimatedDeliveryDate?: string;
   }) => void;
-  onDispatchToDriver: (order: Order) => void;
+  onDispatchToDriver: (
+    order: Order,
+    overrideDriver?: { name?: string; phone: string; captainId?: string }
+  ) => void;
   onOpenInvoice: (order: Order, format?: PrintDocumentFormat) => void;
   onRefundOrder: (order: Order) => void;
   onContactWhatsApp: (order: Order) => void;
@@ -69,6 +78,11 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const [isGeneratingAwb, setIsGeneratingAwb] = useState<boolean>(false);
   const [awbSuccessMessage, setAwbSuccessMessage] = useState<string | null>(null);
   const [awbErrorMessage, setAwbErrorMessage] = useState<string | null>(null);
+  const [cityCaptains, setCityCaptains] = useState<CityCaptain[]>([]);
+  const [isLoadingCaptains, setIsLoadingCaptains] = useState<boolean>(false);
+  const [selectedCaptainId, setSelectedCaptainId] = useState<string | null>(null);
+
+  const storeCity = (settings.city || settings.geoCity || 'الرياض').trim() || 'الرياض';
 
   useEffect(() => {
     if (order) {
@@ -81,8 +95,31 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       });
       setAwbSuccessMessage(null);
       setAwbErrorMessage(null);
+      setSelectedCaptainId(null);
     }
   }, [order]);
+
+  useEffect(() => {
+    if (!isOpen || !order) return;
+    let cancelled = false;
+    setIsLoadingCaptains(true);
+    CaptainService.fetchActiveCaptainsByCity(storeCity)
+      .then((list) => {
+        if (cancelled) return;
+        setCityCaptains(
+          list.filter((c) => c.status === 'active' && isSameSaudiCity(c.city, storeCity))
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setCityCaptains([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCaptains(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, order?.id, storeCity]);
 
   if (!isOpen || !order) return null;
 
@@ -542,6 +579,107 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             )}
           </div>
 
+          {/* City-Matched Active Delivery Captains */}
+          <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold text-emerald-950 flex items-center gap-1.5 text-xs">
+                <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>كباتن التوصيل النشطون في مدينة: {storeCity}</span>
+              </div>
+              <span className="text-[10px] text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full font-bold shrink-0">
+                {cityCaptains.length} متاح
+              </span>
+            </div>
+
+            {isLoadingCaptains ? (
+              <div className="flex items-center gap-2 text-[11px] text-stone-500 py-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                <span>جاري تحميل الكباتن النشطين في {storeCity}...</span>
+              </div>
+            ) : cityCaptains.length === 0 ? (
+              <p className="text-[11px] text-stone-600 leading-relaxed">
+                لا يوجد كباتن معتمدون نشطون حالياً في مدينة <strong>{storeCity}</strong>. يمكنك إدخال رقم المندوب يدوياً أدناه أو إرسال المهمة للمندوب المحفوظ.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 max-h-44 overflow-y-auto">
+                {cityCaptains.map((cap) => {
+                  const isSelected = selectedCaptainId === cap.id;
+                  const vehicleLabel =
+                    cap.vehicleType === 'motorcycle'
+                      ? 'دراجة'
+                      : cap.vehicleType === 'van'
+                      ? 'فان'
+                      : 'سيارة';
+                  return (
+                    <div
+                      key={cap.id}
+                      onClick={() => {
+                        setSelectedCaptainId(cap.id);
+                        setCourierForm((prev) => ({
+                          ...prev,
+                          courierName: cap.name,
+                          courierPhone: cap.phone,
+                        }));
+                      }}
+                      className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                        isSelected
+                          ? 'bg-white border-emerald-500 ring-2 ring-emerald-500/20'
+                          : 'bg-white/90 border-stone-200 hover:border-emerald-300'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-stone-900 text-xs truncate">
+                            {cap.name}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            <span>{vehicleLabel}</span>
+                          </span>
+                          {typeof cap.rating === 'number' && cap.rating > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full">
+                              <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                              <span>{cap.rating.toFixed(1)}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] text-stone-500">
+                          <span className="font-mono" dir="ltr">
+                            {cap.phone}
+                          </span>
+                          <span>· {cap.completedDeliveries} شحنة</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextCourier = {
+                            ...courierForm,
+                            courierName: cap.name,
+                            courierPhone: cap.phone,
+                          };
+                          setSelectedCaptainId(cap.id);
+                          setCourierForm(nextCourier);
+                          onDispatchToDriver(order, {
+                            name: cap.name,
+                            phone: cap.phone,
+                            captainId: cap.id,
+                          });
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs transition-colors"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>إسناد فوري</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="text-[10px] text-stone-500 block mb-0.5">شركة الشحن / اسم المندوب</label>
@@ -595,7 +733,17 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onDispatchToDriver(order)}
+            onClick={() =>
+              onDispatchToDriver(
+                order,
+                courierForm.courierPhone.trim()
+                  ? {
+                      name: courierForm.courierName.trim() || undefined,
+                      phone: courierForm.courierPhone.trim(),
+                    }
+                  : undefined
+              )
+            }
             className={`w-full py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs text-white ${
               isWhatsAppConnected
                 ? 'bg-emerald-600 hover:bg-emerald-700'

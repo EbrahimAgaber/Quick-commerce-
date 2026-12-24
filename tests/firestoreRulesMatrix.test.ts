@@ -91,12 +91,14 @@ describe('Firestore Rules Security Matrix (Phase 1)', () => {
   });
 
   describe('5. Delivery Captains Matrix', () => {
-    it('restricts captain listing to platform owner or active captains and enforces pending_activation on self-join', () => {
+    it('restricts captain reads strictly to platform owner and enforces pending_activation with empty activationCode on self-join', () => {
       const match = rules.match(/match \/captains\/\{captainId\}[\s\S]*?\}/);
       expect(match).not.toBeNull();
       const block = match![0];
-      expect(block).toContain("allow list: if isPlatformOwner() || (isSignedIn() && resource.data.status == 'active');");
+      expect(block).toContain('allow get: if isPlatformOwner();');
+      expect(block).toContain('allow list: if isPlatformOwner();');
       expect(block).toContain("request.resource.data.status == 'pending_activation'");
+      expect(block).toContain("(!('activationCode' in request.resource.data) || request.resource.data.activationCode == '')");
       expect(block).toContain('allow delete: if isPlatformOwner();');
     });
   });

@@ -156,8 +156,8 @@ service cloud.firestore {
     }
 
     match /captains/{captainId} {
-      allow get: if isPlatformOwner() || (isSignedIn() && request.auth.uid == captainId) || (isSignedIn() && resource.data.status == 'active');
-      allow list: if isPlatformOwner() || (isSignedIn() && resource.data.status == 'active');
+      allow get: if isPlatformOwner();
+      allow list: if isPlatformOwner();
       allow create: if isPlatformOwner() ||
                     (isValidId(captainId) &&
                      request.resource.data.keys().hasAll(['id', 'name', 'phone', 'city', 'status']) &&
@@ -165,7 +165,8 @@ service cloud.firestore {
                      request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 120 &&
                      request.resource.data.phone is string && request.resource.data.phone.size() >= 8 && request.resource.data.phone.size() <= 20 &&
                      request.resource.data.city is string && request.resource.data.city.size() > 0 && request.resource.data.city.size() <= 100 &&
-                     request.resource.data.status == 'pending_activation');
+                     request.resource.data.status == 'pending_activation' &&
+                     (!('activationCode' in request.resource.data) || request.resource.data.activationCode == ''));
       allow update: if isPlatformOwner() ||
                     (isSignedIn() && request.auth.uid == captainId && isValidId(captainId) &&
                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vehicleType', 'city', 'lastActiveAt']));

@@ -265,24 +265,39 @@ export default function App() {
 
     const unsubscribeFb = onFirebaseAuthStateChanged((fbUser) => {
       if (fbUser) {
+        const existingStored = AuthService.getCurrentUser();
+        const preservedRole =
+          existingStored?.id === fbUser.uid && existingStored.role === 'platform_owner'
+            ? ('platform_owner' as const)
+            : undefined;
         const merchant: MerchantUser = {
           id: fbUser.uid,
           name: fbUser.displayName || fbUser.email?.split('@')[0] || 'تاجر',
           email: fbUser.email || '',
           avatarUrl: fbUser.photoURL || undefined,
-          createdAt: new Date().toISOString()
+          createdAt: existingStored?.id === fbUser.uid && existingStored.createdAt
+            ? existingStored.createdAt
+            : new Date().toISOString(),
+          ...(preservedRole ? { role: preservedRole } : {}),
         };
         AuthService.setCurrentUser(merchant);
-        setCurrentUser(merchant);
+        setCurrentUser((prev) =>
+          prev && prev.id === merchant.id && prev.role === 'platform_owner'
+            ? { ...merchant, role: 'platform_owner' }
+            : merchant
+        );
 
         // Server-verified Platform Owner check (strictly invisible to merchants & shoppers)
         CaptainService.verifyPlatformOwnerStatus().then((isOwner) => {
           if (isOwner) {
-            const ownerUser: MerchantUser = { ...merchant, role: 'platform_owner' };
-            AuthService.setCurrentUser(ownerUser);
-            setCurrentUser(ownerUser);
+            setCurrentUser((prev) => {
+              const base = prev && prev.id === fbUser.uid ? prev : merchant;
+              const ownerUser: MerchantUser = { ...base, role: 'platform_owner' };
+              AuthService.setCurrentUser(ownerUser);
+              return ownerUser;
+            });
           }
-        });
+        }).catch(() => {});
 
         // Claim any onboarding guest stores created before login
         StoreManager.claimGuestStores(fbUser.uid);
@@ -1259,8 +1274,47 @@ export default function App() {
 
   // Auth Success handler (awaits Firestore stores before deciding whether to open Wizard or Dashboard)
   const handleAuthSuccess = async (user: MerchantUser) => {
-    setCurrentUser(user);
+    // Preserve verified platform_owner role so sign-in callback never wipes it in a race with onFirebaseAuthStateChanged
+    const existingStored = AuthService.getCurrentUser();
+    let resolvedRole =
+      user.role === 'platform_owner' ||
+      (existingStored?.id === user.id && existingStored.role === 'platform_owner')
+        ? ('platform_owner' as const)
+        : user.role;
+
+    if (resolvedRole !== 'platform_owner' && auth.currentUser?.uid === user.id) {
+      try {
+        const tokenRes = await auth.currentUser.getIdTokenResult();
+        if (tokenRes?.claims?.role === 'platform_owner') {
+          resolvedRole = 'platform_owner';
+        }
+      } catch {
+        // Non-fatal: async verifyPlatformOwnerStatus check below still covers bootstrap
+      }
+    }
+
+    const mergedUser: MerchantUser = resolvedRole ? { ...user, role: resolvedRole } : user;
+    AuthService.setCurrentUser(mergedUser);
+    setCurrentUser((prev) =>
+      prev && prev.id === mergedUser.id && prev.role === 'platform_owner'
+        ? { ...mergedUser, role: 'platform_owner' }
+        : mergedUser
+    );
     setIsAuthModalOpen(false);
+
+    if (mergedUser.role !== 'platform_owner') {
+      CaptainService.verifyPlatformOwnerStatus()
+        .then((isOwner) => {
+          if (!isOwner) return;
+          setCurrentUser((prev) => {
+            if (!prev || prev.id !== mergedUser.id) return prev;
+            const ownerUser: MerchantUser = { ...prev, role: 'platform_owner' };
+            AuthService.setCurrentUser(ownerUser);
+            return ownerUser;
+          });
+        })
+        .catch(() => {});
+    }
     const claimed = StoreManager.claimGuestStores(user.id);
     for (const s of claimed) {
       StoreManager.syncStoreToFirestore(s).catch(console.warn);
@@ -1520,7 +1574,6 @@ export default function App() {
         onOpenPolicies={() => setIsPoliciesOpen(true)}
         onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
         onOpenNewStoreWizard={() => setIsNewStoreWizardOpen(true)}
-        onOpenCaptainPortal={() => setIsCaptainPortalOpen(true)}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         viewMode={viewMode}
@@ -1588,7 +1641,6 @@ export default function App() {
                 onOpenBrandStudio={() => setIsBrandStudioOpen(true)}
                 onOpenNewStoreWizard={() => setIsNewStoreWizardOpen(true)}
                 currentUser={currentUser}
-                onOpenCaptainPortal={() => setIsCaptainPortalOpen(true)}
                 onOpenPlatformOwnerPortal={() => setIsPlatformOwnerPortalOpen(true)}
                 pendingOrderIdToOpen={pendingOrderIdToOpen}
                 onPendingOrderHandled={() => setPendingOrderIdToOpen(null)}
@@ -1754,7 +1806,6 @@ export default function App() {
               setTrackerInitialId('');
               setIsTrackerOpen(true);
             }}
-            onOpenCaptainPortal={() => setIsCaptainPortalOpen(true)}
             isStoreOwner={isStoreOwner}
           />
 

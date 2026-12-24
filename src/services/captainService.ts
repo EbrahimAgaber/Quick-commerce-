@@ -3,7 +3,12 @@ import { isSameSaudiCity } from '../utils/cityUtils';
 import { normalizeArabicDigits } from '../utils/digits';
 import { apiUrl } from '../utils/apiUrl';
 import { auth, db, isFirebaseConfigured } from './firebase';
-import { collection, deleteDoc, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+
+export type CityCaptain = DeliveryCaptain & {
+  rating?: number;
+  isAvailable?: boolean;
+};
 
 const CAPTAINS_STORAGE_KEY = 'quick_ecommerce_captains_v2';
 const ACTIVE_CAPTAIN_SESSION_KEY = 'quick_active_captain_id';
@@ -52,39 +57,111 @@ export class CaptainService {
   }
 
   /**
-   * Fetches latest registered captains from Firestore collection 'captains'.
-   * Merchants query only active captains (matching Firestore security rules); platform owner queries all.
+   * Fetches active, sanitized delivery captains matching a specific Saudi city via the
+   * authenticated backend endpoint (`GET /api/captain/portal?city=<city>`).
+   * Merchants NEVER read `/captains` directly from Firestore.
    */
-  static async fetchCaptainsFromCloud(options?: { isPlatformOwner?: boolean }): Promise<DeliveryCaptain[]> {
-    const localList = this.getAllCaptains();
+  static async fetchActiveCaptainsByCity(city: string): Promise<CityCaptain[]> {
+    const cleanCity = String(city || '').trim();
+    if (!cleanCity) return [];
+
     if (!isFirebaseConfigured || typeof window === 'undefined' || isNodeTestEnvironment()) {
-      return localList;
+      return this.getCaptainsByCity(cleanCity);
     }
 
     try {
-      const captainsCol = collection(db, 'captains');
-      const targetQuery = options?.isPlatformOwner
-        ? captainsCol
-        : query(captainsCol, where('status', '==', 'active'));
-      const snap = await getDocs(targetQuery);
-      const cloudList: DeliveryCaptain[] = [];
-      snap.forEach((d) => {
-        const data = d.data() as DeliveryCaptain;
-        if (data && (data.id || d.id)) {
-          cloudList.push({ ...data, id: data.id || d.id });
-        }
-      });
+      const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      if (!token) {
+        return [];
+      }
 
-      // Cloud Firestore is the single source of truth: strictly replace local cache so deleted/seeded ghosts never reappear
-      this.cachedCaptains = cloudList;
-      this.saveAllCaptains(cloudList);
-      this.hasFetchedCloud = true;
-      return cloudList;
+      const res = await fetch(
+        apiUrl(`/api/captain/portal?city=${encodeURIComponent(cleanCity)}`),
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (!res.ok) {
+        console.warn('Active city captains API fetch returned status:', res.status);
+        return [];
+      }
+
+      const data = await res.json();
+      if (!data?.success || !Array.isArray(data.captains)) {
+        return [];
+      }
+
+      const matched: CityCaptain[] = data.captains
+        .filter(
+          (c: any) =>
+            c &&
+            c.id &&
+            c.status === 'active' &&
+            isSameSaudiCity(String(c.city || ''), cleanCity)
+        )
+        .map((c: any) => ({
+          id: String(c.id),
+          name: String(c.name || ''),
+          phone: String(c.phone || ''),
+          city: String(c.city || cleanCity),
+          vehicleType: ['car', 'motorcycle', 'van'].includes(c.vehicleType)
+            ? c.vehicleType
+            : 'car',
+          status: 'active' as const,
+          platformFeePercent: 0,
+          completedDeliveries: Number(c.completedDeliveries || 0),
+          totalDeliveryFeesEarned: 0,
+          totalPlatformCommission: 0,
+          registeredAt: '',
+          ...(typeof c.rating === 'number' ? { rating: c.rating } : {}),
+          isAvailable: c.isAvailable !== false,
+          ...(c.lastActiveAt ? { lastActiveAt: String(c.lastActiveAt) } : {}),
+        }));
+
+      return matched;
     } catch (err) {
-      console.warn('Firestore captains fetch notice:', err);
+      console.warn('Active city captains fetch notice:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Fetches latest registered captains from cloud.
+   * Platform Owner reads full `/captains` collection via `ownerFetchAllCaptains()`.
+   * Non-owner merchants NEVER read `/captains` directly — they route strictly through
+   * `fetchActiveCaptainsByCity(city)`.
+   */
+  static async fetchCaptainsFromCloud(options?: {
+    isPlatformOwner?: boolean;
+    city?: string;
+  }): Promise<DeliveryCaptain[]> {
+    if (!isFirebaseConfigured || typeof window === 'undefined' || isNodeTestEnvironment()) {
+      if (options?.city && !options?.isPlatformOwner) {
+        return this.getCaptainsByCity(options.city);
+      }
+      return this.getAllCaptains();
     }
 
-    return localList;
+    if (options?.isPlatformOwner) {
+      const ownerRes = await this.ownerFetchAllCaptains();
+      if (ownerRes.success) {
+        this.hasFetchedCloud = true;
+        return ownerRes.captains;
+      }
+      return this.getAllCaptains();
+    }
+
+    if (options?.city) {
+      const cityList = await this.fetchActiveCaptainsByCity(options.city);
+      this.hasFetchedCloud = true;
+      return cityList;
+    }
+
+    return [];
   }
 
   /**
@@ -142,28 +219,32 @@ export class CaptainService {
   }): Promise<{ success: boolean; captain?: DeliveryCaptain; error?: string }> {
     const cleanName = params.name.trim();
     const cleanPhone = normalizeArabicDigits(params.phone).replace(/\D/g, '');
+    const cleanCity = params.city.trim();
     if (!cleanName || cleanName.length < 2) {
       return { success: false, error: 'يرجى كتابة الاسم الكامل للكابتن.' };
     }
     if (cleanPhone.length < 8) {
       return { success: false, error: 'يرجى إدخال رقم جوال سعودي صحيح للتواصل.' };
     }
+    if (!cleanCity) {
+      return { success: false, error: 'يرجى تحديد المدينة الرئيسية للتوصيل.' };
+    }
 
-    // In live browser runtime, write join request directly to Cloud Firestore (instant <200ms, zero Vercel cold-start/timeout)
+    // In live browser runtime, write join request directly to Cloud Firestore with empty activationCode.
+    // NEVER generate an activationCode client-side; only the Platform Owner issues official codes upon approval.
     if (isFirebaseConfigured && typeof window !== 'undefined' && !isNodeTestEnvironment()) {
       try {
         const uniqueId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-        const generatedCode = this.generateActivationCode('CAP');
         const newCaptain: DeliveryCaptain = {
           id: uniqueId,
           name: cleanName,
           phone: cleanPhone,
-          city: params.city.trim(),
+          city: cleanCity,
           vehicleType: params.vehicleType,
           idNumber: params.idNumber?.trim() || '',
           iban: params.iban?.trim() || '',
           status: 'pending_activation',
-          activationCode: generatedCode,
+          activationCode: '',
           platformFeePercent: DEFAULT_PLATFORM_FEE_PERCENT,
           completedDeliveries: 0,
           totalDeliveryFeesEarned: 0,
@@ -172,11 +253,10 @@ export class CaptainService {
         };
 
         await setDoc(doc(db, 'captains', uniqueId), newCaptain);
-        const safeLocal: DeliveryCaptain = { ...newCaptain, activationCode: '' };
-        const updatedList = [safeLocal, ...this.getAllCaptains().filter((c) => c.id !== uniqueId)];
+        const updatedList = [newCaptain, ...this.getAllCaptains().filter((c) => c.id !== uniqueId)];
         this.saveAllCaptains(updatedList);
         this.setActiveSessionCaptain(uniqueId);
-        return { success: true, captain: safeLocal };
+        return { success: true, captain: newCaptain };
       } catch (err: any) {
         console.error('Firestore captain join request error:', err);
         return {

@@ -5,28 +5,95 @@ import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
 let appInstance: App | null = null;
 
+interface InlineServiceAccount {
+  projectId?: string;
+  clientEmail: string;
+  privateKey: string;
+}
+
+function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n');
+}
+
+function parseServiceAccountKeyEnv(): InlineServiceAccount | null {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim();
+  if (!raw) return null;
+
+  const tryParseJson = (input: string): InlineServiceAccount | null => {
+    try {
+      const parsed = JSON.parse(input);
+      const clientEmail = String(parsed?.client_email || parsed?.clientEmail || '').trim();
+      const rawPrivateKey = String(parsed?.private_key || parsed?.privateKey || '').trim();
+      const projectId = String(parsed?.project_id || parsed?.projectId || '').trim() || undefined;
+      if (clientEmail && rawPrivateKey) {
+        return {
+          projectId,
+          clientEmail,
+          privateKey: normalizePrivateKey(rawPrivateKey),
+        };
+      }
+    } catch {
+      // Ignore invalid JSON; caller may retry base64 decoding
+    }
+    return null;
+  };
+
+  const direct = tryParseJson(raw);
+  if (direct) return direct;
+
+  try {
+    const decoded = Buffer.from(raw, 'base64').toString('utf8');
+    return tryParseJson(decoded);
+  } catch {
+    return null;
+  }
+}
+
+function resolveInlineCredentials(): InlineServiceAccount | null {
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
+
+  if (clientEmail && rawPrivateKey) {
+    return {
+      projectId:
+        process.env.FIREBASE_PROJECT_ID?.trim() ||
+        process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+        undefined,
+      clientEmail,
+      privateKey: normalizePrivateKey(rawPrivateKey),
+    };
+  }
+
+  return parseServiceAccountKeyEnv();
+}
+
 export function getFirebaseAdminApp(): App {
   const existingApps = getApps();
   if (existingApps.length > 0) {
     return existingApps[0];
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'quick-ecommerce-saas-app';
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  let privateKey = process.env.FIREBASE_PRIVATE_KEY;
-
-  if (privateKey) {
-    // Handle escaped newlines from environment strings
-    privateKey = privateKey.replace(/\\n/g, '\n');
-  }
+  const inlineCreds = resolveInlineCredentials();
+  const projectId =
+    inlineCreds?.projectId ||
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    'quick-ecommerce-saas-app';
 
   try {
-    if (clientEmail && privateKey) {
+    if (inlineCreds) {
       appInstance = initializeApp({
         credential: cert({
           projectId,
-          clientEmail,
-          privateKey,
+          clientEmail: inlineCreds.clientEmail,
+          privateKey: inlineCreds.privateKey,
         }),
       });
     } else {
@@ -63,13 +130,14 @@ export function getAdminMessaging(): Messaging {
 
 /**
  * Returns true if server environment has genuine Firebase Admin credentials configured
- * or a local Firestore emulator host running.
+ * (`FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`, `FIREBASE_SERVICE_ACCOUNT_KEY`,
+ * or `GOOGLE_APPLICATION_CREDENTIALS`) or a local Firestore emulator host running.
  */
 export function hasFirebaseAdminCredentials(): boolean {
   return Boolean(
-    (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) ||
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    process.env.FIRESTORE_EMULATOR_HOST
+    resolveInlineCredentials() ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
+    process.env.FIRESTORE_EMULATOR_HOST?.trim()
   );
 }
 

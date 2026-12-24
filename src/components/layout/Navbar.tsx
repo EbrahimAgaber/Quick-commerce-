@@ -16,7 +16,6 @@ import {
   Store,
   Share2,
   Check,
-  Truck,
   X,
   Eye,
   Home,
@@ -69,7 +68,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenPolicies,
   onOpenBrandStudio,
   onOpenNewStoreWizard,
-  onOpenCaptainPortal,
   searchQuery,
   onSearchChange,
   viewMode,
@@ -480,21 +478,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                         >
                           <Palette className="w-4 h-4 text-slate-500 shrink-0" />
                           <span>تخصيص الهوية والألوان</span>
-                        </button>
-                      )}
-
-                      {isStoreOwner && onOpenCaptainPortal && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            onOpenCaptainPortal();
-                            setIsUserMenuOpen(false);
-                          }}
-                          className="w-full text-start px-2.5 py-2.5 rounded-xl text-xs hover:bg-slate-50 text-slate-700 flex items-center gap-2.5 cursor-pointer font-medium"
-                        >
-                          <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>بوابة كباتن التوصيل</span>
                         </button>
                       )}
 

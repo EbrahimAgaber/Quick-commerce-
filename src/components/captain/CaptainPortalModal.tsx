@@ -55,11 +55,13 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
   const [completingOrderId, setCompletingOrderId] = useState<string | null>(null);
   const [customerPinInput, setCustomerPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setErrorMsg('');
       setSuccessMsg('');
+      setIsSubmitting(false);
       const sessionCaptain = CaptainService.getActiveSessionCaptain();
       if (sessionCaptain) {
         setActiveCaptain(sessionCaptain);
@@ -90,69 +92,79 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
 
   if (!isOpen) return null;
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
     setSuccessMsg('');
     setIsSubmitting(true);
 
-    const res = await CaptainService.registerCaptain({
-      name,
-      phone,
-      city,
-      vehicleType,
-    });
-    setIsSubmitting(false);
+    try {
+      const res = await CaptainService.registerCaptain({
+        name,
+        phone,
+        city,
+        vehicleType,
+      });
 
-    if (res.success && res.captain) {
-      setActiveCaptain(res.captain);
-      setSuccessMsg('تم تسجيل طلبك بنجاح وإرساله لإدارة المنصة! بانتظار استلام كود التفعيل.');
-    } else {
-      setErrorMsg(res.error || 'حدث خطأ أثناء التسجيل');
+      if (res.success && res.captain) {
+        setActiveCaptain(res.captain);
+        setSuccessMsg(
+          'تم استلام طلب انضمامك بنجاح! سيقوم مالك المنصة بمراجعة طلبك والتواصل معك لإرسال كود التفعيل الرسمي عبر الواتساب.'
+        );
+      } else {
+        setErrorMsg(res.error || 'حدث خطأ أثناء التسجيل');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
     setSuccessMsg('');
     setIsSubmitting(true);
 
-    const res = await CaptainService.loginCaptainCloud(loginPhone, loginActivationCode);
-    setIsSubmitting(false);
+    try {
+      const res = await CaptainService.loginCaptainCloud(loginPhone, loginActivationCode);
 
-    if (!res.success || !res.captain) {
-      setErrorMsg(res.error || 'لم يتم العثور على كابتن مسجل بهذا الرقم. يرجى التسجيل أولاً.');
-      return;
+      if (!res.success || !res.captain) {
+        setErrorMsg(res.error || 'لم يتم العثور على كابتن مسجل بهذا الرقم. يرجى التسجيل أولاً.');
+        return;
+      }
+
+      setActiveCaptain(res.captain);
+      loadOrdersForCaptain(res.captain);
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setActiveCaptain(res.captain);
-    loadOrdersForCaptain(res.captain);
   };
 
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || !activeCaptain) return;
     setErrorMsg('');
     setSuccessMsg('');
-
-    if (!activeCaptain) return;
     setIsSubmitting(true);
 
-    const res = await CaptainService.activateCaptainCloud(
-      activeCaptain.id,
-      activeCaptain.phone,
-      activationCodeInput
-    );
-    setIsSubmitting(false);
+    try {
+      const res = await CaptainService.activateCaptainCloud(
+        activeCaptain.id,
+        activeCaptain.phone,
+        activationCodeInput
+      );
 
-    if (res.success && res.captain) {
-      setActiveCaptain(res.captain);
-      setSuccessMsg('تهانينا! تم تفعيل حسابك ككابتن معتمد بنجاح. يمكنك الآن استقبال وتسليم الطلبات.');
-      loadOrdersForCaptain(res.captain);
-    } else {
-      setErrorMsg(res.error || 'كود التفعيل غير صالح');
+      if (res.success && res.captain) {
+        setActiveCaptain(res.captain);
+        setSuccessMsg('تهانينا! تم تفعيل حسابك ككابتن معتمد بنجاح. يمكنك الآن استقبال وتسليم الطلبات.');
+        loadOrdersForCaptain(res.captain);
+      } else {
+        setErrorMsg(res.error || 'كود التفعيل غير صالح');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -294,9 +306,10 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-3 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                    disabled={isSubmitting}
+                    className="w-full py-3 bg-stone-900 hover:bg-stone-800 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
                   >
-                    دخول إلى لوحة الكابتن
+                    {isSubmitting ? 'جارٍ الدخول...' : 'دخول إلى لوحة الكابتن'}
                   </button>
                 </form>
               ) : (
@@ -384,9 +397,10 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
 
                   <button
                     type="submit"
-                    className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-stone-950 rounded-xl text-xs font-black shadow-xs cursor-pointer"
+                    disabled={isSubmitting}
+                    className="w-full py-3 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed text-stone-950 rounded-xl text-xs font-black shadow-xs cursor-pointer"
                   >
-                    إرسال طلب الانضمام ككابتن
+                    {isSubmitting ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام ككابتن'}
                   </button>
                 </form>
               )}
@@ -426,9 +440,10 @@ export const CaptainPortalModal: React.FC<CaptainPortalModalProps> = ({ isOpen, 
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    disabled={isSubmitting}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    تفعيل الحساب
+                    {isSubmitting ? 'جارٍ التفعيل...' : 'تفعيل الحساب'}
                   </button>
                 </div>
                 <p className="text-[10px] text-stone-500">

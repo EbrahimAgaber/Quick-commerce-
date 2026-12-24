@@ -26,6 +26,7 @@ const ROUTES: Record<string, ApiHandler> = {
   'admin/captains': adminCaptains,
   anonymizeCustomerData,
   'captain/portal': captainPortal,
+  'captains/active': captainPortal,
   createOrder,
   createPaylinkInvoice,
   createShipment,

@@ -1,16 +1,25 @@
 import * as crypto from 'crypto';
-import { getAdminAuth, getAdminFirestore } from '../_firebaseAdmin.js';
+import { getAdminAuth, getAdminFirestore, hasFirebaseAdminCredentials } from '../_firebaseAdmin.js';
 import { evaluateRateLimit, getClientIp, handleCors, setRateLimitHeaders } from '../_security.js';
 
 const DEFAULT_OWNER_EMAIL = 'gaberibra48@gmail.com';
 
 function normalizeArabicDigits(str: string): string {
-  const arabicIndic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  let res = String(str || '');
-  for (let i = 0; i < 10; i++) {
-    res = res.replaceAll(arabicIndic[i], String(i));
+  return String(str || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
+function parseRequestBody(rawBody: any): Record<string, any> {
+  if (typeof rawBody === 'string') {
+    try {
+      const parsed = JSON.parse(rawBody);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
   }
-  return res;
+  return rawBody && typeof rawBody === 'object' ? rawBody : {};
 }
 
 function generateSecureActivationCode(): string {
@@ -81,6 +90,12 @@ export default async function handler(req: any, res: any) {
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    if (isCheckOnly) {
+      return res.status(200).json({ success: true, isPlatformOwner: false });
+    }
+    return res.status(401).json({ error: 'Authentication required.', success: false });
+  }
   let decoded: any;
   try {
     decoded = await getAdminAuth().verifyIdToken(token);
@@ -104,12 +119,17 @@ export default async function handler(req: any, res: any) {
     return res.status(403).json({ error: 'Forbidden: Platform Owner privileges required.', success: false });
   }
 
+  const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+  const hasAdminCreds = hasFirebaseAdminCredentials();
+  let claimSynced = hasOwnerClaim;
+
   // Auto-bootstrap Firebase custom claim `role: 'platform_owner'` so Firestore rules work natively too
-  if (isEmailOwner && !hasOwnerClaim && decoded.uid) {
+  if (isEmailOwner && !hasOwnerClaim && decoded.uid && (hasAdminCreds || isTestEnv)) {
     try {
       const adminAuth = getAdminAuth();
       if (typeof adminAuth.setCustomUserClaims === 'function') {
         await adminAuth.setCustomUserClaims(decoded.uid, { role: 'platform_owner' });
+        claimSynced = true;
       }
     } catch (claimErr) {
       console.warn('Could not bootstrap platform_owner custom claim:', claimErr);
@@ -121,7 +141,16 @@ export default async function handler(req: any, res: any) {
       success: true,
       isPlatformOwner: true,
       email: userEmail,
-      claimSynced: true,
+      claimSynced,
+      adminCredentialsConfigured: hasAdminCreds,
+    });
+  }
+
+  if (!hasAdminCreds && !isTestEnv) {
+    return res.status(503).json({
+      success: false,
+      code: 'ADMIN_CREDENTIALS_MISSING',
+      error: 'خدمة إدارة الكباتن غير مهيأة حالياً على الخادم (بيانات اعتماد Firebase Admin مفقودة). يرجى إضافة متغيرات البيئة المطلوبة.',
     });
   }
 
@@ -150,7 +179,7 @@ export default async function handler(req: any, res: any) {
     }
 
     // POST: Full lifecycle actions (register | activate | update | delete)
-    const body = req.body || {};
+    const body = parseRequestBody(req.body);
     const action = String(body.action || '').trim().toLowerCase();
 
     if (action === 'register') {

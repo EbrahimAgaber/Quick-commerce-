@@ -5,6 +5,8 @@ import { normalizeArabicDigits, toWhatsAppNumber } from '../../utils/digits';
 import { requestAIGeneration } from '../../services/aiService';
 import { StoreManager, CloudSyncStatus, generateUniqueProductId } from '../../services/storeManager';
 import { AuthService } from '../../services/authService';
+import { CaptainService, CityCaptain } from '../../services/captainService';
+import { isSameSaudiCity } from '../../utils/cityUtils';
 import { auth } from '../../services/firebase';
 import type { PrintDocumentFormat } from '../storefront/InvoiceModal';
 import type { SettingsSectionId } from './dashboard/SettingsTab';
@@ -137,7 +139,6 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   onOpenBrandStudio,
   onOpenNewStoreWizard,
   currentUser,
-  onOpenCaptainPortal,
   onOpenPlatformOwnerPortal,
   pendingOrderIdToOpen,
   onPendingOrderHandled,
@@ -255,6 +256,32 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   } | null>(null);
   const [driverPromptOrder, setDriverPromptOrder] = useState<Order | null>(null);
   const [driverPhoneInput, setDriverPhoneInput] = useState('');
+  const [dispatchCityCaptains, setDispatchCityCaptains] = useState<CityCaptain[]>([]);
+  const [isLoadingDispatchCaptains, setIsLoadingDispatchCaptains] = useState(false);
+
+  const resolvedStoreCity = (editableSettings.city || editableSettings.geoCity || 'الرياض').trim() || 'الرياض';
+
+  useEffect(() => {
+    if (!driverPromptOrder) return;
+    let cancelled = false;
+    setIsLoadingDispatchCaptains(true);
+    CaptainService.fetchActiveCaptainsByCity(resolvedStoreCity)
+      .then((list) => {
+        if (cancelled) return;
+        setDispatchCityCaptains(
+          list.filter((c) => c.status === 'active' && isSameSaudiCity(c.city, resolvedStoreCity))
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setDispatchCityCaptains([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingDispatchCaptains(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [driverPromptOrder?.id, resolvedStoreCity]);
 
   // Check initial WhatsApp connection status
   useEffect(() => {
@@ -762,12 +789,39 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     setTimeout(() => setSyncMessage(null), 2500);
   };
 
-  const executeDispatchToDriver = async (order: Order, driverPhone: string) => {
+  const executeDispatchToDriver = async (order: Order, driverPhone: string, driverName?: string) => {
     const cleanPhone = toWhatsAppNumber(driverPhone);
     if (!cleanPhone) return;
     const origin = window.location.origin;
     const targetStore = storeSlug || storeId || '';
     const driverLink = `${origin}/?store=${encodeURIComponent(targetStore)}&driver=${encodeURIComponent(order.id)}`;
+
+    const nextCourierPhone = driverPhone.trim();
+    const nextCourierName = driverName?.trim() || order.courierName || '';
+
+    const persistDispatchedOrder = () => {
+      const shouldMarkOutForDelivery = order.status === 'Received' || order.status === 'In Progress';
+      const nextStatus: OrderStatus = shouldMarkOutForDelivery ? 'Out for Delivery' : order.status;
+      const updatedOrders = orders.map((o) =>
+        o.id === order.id
+          ? {
+              ...o,
+              status: nextStatus,
+              ...(nextCourierPhone ? { courierPhone: nextCourierPhone } : {}),
+              ...(nextCourierName ? { courierName: nextCourierName } : {}),
+            }
+          : o
+      );
+      onUpdateOrders(updatedOrders);
+      if (selectedOrderDetail && selectedOrderDetail.id === order.id) {
+        setSelectedOrderDetail({
+          ...selectedOrderDetail,
+          status: nextStatus,
+          ...(nextCourierPhone ? { courierPhone: nextCourierPhone } : {}),
+          ...(nextCourierName ? { courierName: nextCourierName } : {}),
+        });
+      }
+    };
 
     const isCOD = order.paymentMethod.toLowerCase().includes('cod') || order.paymentMethod.includes('استلام');
     const paymentStatus = isCOD 
@@ -801,14 +855,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       if (sendResult.success) {
         setSyncMessage(`⚡ تم إرسال مهمة التوصيل للطلب #${order.id} إلى جوال المندوب في الخلفية بنجاح!`);
         setTimeout(() => setSyncMessage(null), 3500);
-
-        // Update order status to Out for Delivery
-        if (order.status === 'Received' || order.status === 'In Progress') {
-          handleOrderStatusChange(order.id, 'Out for Delivery');
-          if (selectedOrderDetail && selectedOrderDetail.id === order.id) {
-            setSelectedOrderDetail({ ...selectedOrderDetail, status: 'Out for Delivery' });
-          }
-        }
+        persistDispatchedOrder();
         return;
       } else {
         // Fallback with user feedback
@@ -821,23 +868,24 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
     // Default or Fallback: Direct WhatsApp link
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
 
-    // If order was Received or In Progress, transition to Out for Delivery
-    if (order.status === 'Received' || order.status === 'In Progress') {
-      handleOrderStatusChange(order.id, 'Out for Delivery');
-      if (selectedOrderDetail && selectedOrderDetail.id === order.id) {
-        setSelectedOrderDetail({ ...selectedOrderDetail, status: 'Out for Delivery' });
-      }
-    }
+    persistDispatchedOrder();
   };
 
-  const handleDispatchToDriver = async (order: Order) => {
-    const existingPhone = editableSettings.driverPhone || order.courierPhone;
+  const handleDispatchToDriver = async (
+    order: Order,
+    overrideDriver?: { name?: string; phone: string; captainId?: string }
+  ) => {
+    if (overrideDriver?.phone?.trim()) {
+      await executeDispatchToDriver(order, overrideDriver.phone.trim(), overrideDriver.name);
+      return;
+    }
+    const existingPhone = order.courierPhone || editableSettings.driverPhone;
     if (!existingPhone) {
       setDriverPhoneInput('');
       setDriverPromptOrder(order);
       return;
     }
-    await executeDispatchToDriver(order, existingPhone);
+    await executeDispatchToDriver(order, existingPhone, order.courierName || editableSettings.driverName);
   };
 
   const executeRefundOrder = async (order: Order) => {
@@ -1433,23 +1481,8 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   <span>نسخ احتياطي واستعادة</span>
                 </button>
 
-                {(onOpenCaptainPortal || (isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal)) && (
+                {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
                   <div className="my-1 border-t border-stone-100" />
-                )}
-
-                {onOpenCaptainPortal && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsToolsMenuOpen(false);
-                      onOpenCaptainPortal();
-                    }}
-                    className="w-full px-3.5 py-2.5 text-start text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>بوابة الكباتن</span>
-                  </button>
                 )}
 
                 {isPlatformSuperOwner(currentUser) && onOpenPlatformOwnerPortal && (
@@ -1868,7 +1901,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
               setDriverPromptOrder(null);
               void executeDispatchToDriver(targetOrder, phoneVal);
             }}
-            className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-stone-200 p-6 space-y-4 z-10 animate-in zoom-in-95 duration-200"
+            className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-stone-200 p-6 space-y-4 z-10 animate-in zoom-in-95 duration-200"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -1879,7 +1912,9 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   <h4 className="text-sm sm:text-base font-bold text-stone-900">
                     إرسال المهمة للمندوب
                   </h4>
-                  <p className="text-[11px] text-stone-500">طلب #{driverPromptOrder.id}</p>
+                  <p className="text-[11px] text-stone-500">
+                    طلب #{driverPromptOrder.id} · مدينة المتجر: {resolvedStoreCity}
+                  </p>
                 </div>
               </div>
               <button
@@ -1891,9 +1926,83 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Active City Captains Selector */}
+            <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-emerald-950 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>كباتن مدينة {resolvedStoreCity} النشطون</span>
+                </span>
+                <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                  {dispatchCityCaptains.length} متاح
+                </span>
+              </div>
+
+              {isLoadingDispatchCaptains ? (
+                <div className="flex items-center gap-2 text-[11px] text-stone-500 py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                  <span>جاري البحث عن كباتن نشطين في {resolvedStoreCity}...</span>
+                </div>
+              ) : dispatchCityCaptains.length === 0 ? (
+                <p className="text-[11px] text-stone-600">
+                  لا يوجد كباتن نشطون حالياً في {resolvedStoreCity}. يمكنك إدخال رقم جوال المندوب يدوياً أدناه.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {dispatchCityCaptains.map((cap) => {
+                    const vehicleLabel =
+                      cap.vehicleType === 'motorcycle'
+                        ? 'دراجة'
+                        : cap.vehicleType === 'van'
+                        ? 'فان'
+                        : 'سيارة';
+                    return (
+                      <button
+                        key={cap.id}
+                        type="button"
+                        onClick={() => {
+                          const targetOrder = driverPromptOrder;
+                          setDriverPromptOrder(null);
+                          void executeDispatchToDriver(targetOrder, cap.phone, cap.name);
+                        }}
+                        className="w-full p-2.5 rounded-xl bg-white hover:bg-emerald-50 border border-stone-200 hover:border-emerald-400 transition-all flex items-center justify-between gap-2 text-start cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-stone-900 text-xs truncate">
+                              {cap.name}
+                            </span>
+                            <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full font-bold">
+                              {vehicleLabel}
+                            </span>
+                            {typeof cap.rating === 'number' && cap.rating > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full">
+                                <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                                <span>{cap.rating.toFixed(1)}</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-stone-500 flex items-center gap-2 mt-0.5">
+                            <span className="font-mono" dir="ltr">
+                              {cap.phone}
+                            </span>
+                            <span>· {cap.completedDeliveries} شحنة</span>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-[11px] font-bold shrink-0">
+                          اختيار وإرسال
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-stone-800">
-                رقم جوال المندوب (مع رمز الدولة)
+                أو أدخل رقم جوال المندوب يدوياً (مع رمز الدولة)
               </label>
               <input
                 type="tel"

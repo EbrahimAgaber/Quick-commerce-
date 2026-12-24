@@ -55,7 +55,8 @@ import {
   type PushRegistrationStatus,
 } from '../../../services/pushRegistrationService';
 import { normalizeArabicDigits } from '../../../utils/digits';
-import { SAUDI_CITIES_GEO } from '../../../utils/seoManager';
+import { resolveSaudiCityGeo } from '../../../utils/seoManager';
+import { ALL_SAUDI_CITIES, normalizeCityName } from '../../../utils/cityUtils';
 import { MerchantCaptainsDirectory } from '../../admin/MerchantCaptainsDirectory';
 import { LocationPickerModal } from '../../storefront/LocationPickerModal';
 
@@ -116,6 +117,160 @@ interface SettingsTabProps {
 }
 
 const PLACEHOLDER_IBAN = 'SA0000000000000000000000';
+const CUSTOM_CITY_OPTION = '__custom__';
+
+const SaudiCityPickerField: React.FC<{
+  value: string;
+  onChange: (nextCity: string) => void;
+  showEnglishLabel?: boolean;
+  helperText?: string;
+  compact?: boolean;
+}> = ({ value, onChange, showEnglishLabel = false, helperText, compact = false }) => {
+  const trimmedValue = (value || '').trim();
+  const matchedPresetCity = useMemo(() => {
+    if (!trimmedValue) return '';
+    if (ALL_SAUDI_CITIES.includes(trimmedValue)) return trimmedValue;
+    const norm = normalizeCityName(trimmedValue);
+    if (!norm) return '';
+    return ALL_SAUDI_CITIES.find((c) => normalizeCityName(c) === norm) || '';
+  }, [trimmedValue]);
+
+  const [manualMode, setManualMode] = useState<boolean>(
+    () => Boolean(trimmedValue) && !matchedPresetCity
+  );
+  const [citySearch, setCitySearch] = useState('');
+  const lastTypedRef = React.useRef<string | null>(null);
+
+  useEffect(() => {
+    if (matchedPresetCity && value !== lastTypedRef.current) {
+      setManualMode(false);
+    }
+  }, [matchedPresetCity, value]);
+
+  const isCustomActive = manualMode || (Boolean(trimmedValue) && !matchedPresetCity);
+  const selectValue = isCustomActive ? CUSTOM_CITY_OPTION : matchedPresetCity || 'الرياض';
+
+  const filteredCities = useMemo(() => {
+    const q = citySearch.trim();
+    if (!q) return ALL_SAUDI_CITIES;
+    const normQ = normalizeCityName(q);
+    const lowerQ = q.toLowerCase();
+    return ALL_SAUDI_CITIES.filter((c) => {
+      if (c.includes(q)) return true;
+      if (normQ && normalizeCityName(c).includes(normQ)) return true;
+      const geo = resolveSaudiCityGeo(c);
+      return geo.cityEn.toLowerCase().includes(lowerQ);
+    });
+  }, [citySearch]);
+
+  const selectOptions = useMemo(() => {
+    if (!isCustomActive && selectValue && !filteredCities.includes(selectValue)) {
+      return [selectValue, ...filteredCities];
+    }
+    return filteredCities;
+  }, [filteredCities, isCustomActive, selectValue]);
+
+  const handleSelectCity = (nextVal: string) => {
+    if (nextVal === CUSTOM_CITY_OPTION) {
+      lastTypedRef.current = '';
+      setManualMode(true);
+      onChange('');
+      return;
+    }
+    lastTypedRef.current = null;
+    setManualMode(false);
+    setCitySearch('');
+    onChange(nextVal);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className={compact ? 'space-y-2' : 'grid grid-cols-1 sm:grid-cols-2 gap-2'}>
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={citySearch}
+            onChange={(e) => setCitySearch(e.target.value)}
+            placeholder="ابحث عن مدينتك (مثل: العلا، الرياض، جدة...)"
+            className="w-full pr-8 pl-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 placeholder:text-stone-400 focus:bg-white focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        <select
+          value={selectValue}
+          onChange={(e) => handleSelectCity(e.target.value)}
+          className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+        >
+          {selectOptions.map((c) => {
+            const label = showEnglishLabel ? `${c} (${resolveSaudiCityGeo(c).cityEn})` : c;
+            return (
+              <option key={c} value={c}>
+                {label}
+              </option>
+            );
+          })}
+          <option value={CUSTOM_CITY_OPTION}>مدينة أخرى (إدخال يدوي)</option>
+        </select>
+      </div>
+
+      {citySearch.trim().length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filteredCities.slice(0, 6).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => handleSelectCity(c)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                !isCustomActive && selectValue === c
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-blue-50/70 hover:bg-blue-100 text-blue-800 border-blue-200'
+              }`}
+            >
+              {c}
+            </button>
+          ))}
+          {filteredCities.length === 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const customName = citySearch.trim();
+                lastTypedRef.current = customName;
+                setManualMode(true);
+                setCitySearch('');
+                onChange(customName);
+              }}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer"
+            >
+              استخدام "{citySearch.trim()}" كمدينة مخصصة
+            </button>
+          )}
+        </div>
+      )}
+
+      {isCustomActive && (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => {
+            lastTypedRef.current = e.target.value;
+            setManualMode(true);
+            onChange(e.target.value);
+          }}
+          placeholder="اكتب اسم المدينة أو المحافظة يدوياً (مثال: العلا، ضرماء...)"
+          className="w-full px-3.5 py-2.5 bg-white border border-blue-300 rounded-xl font-bold text-stone-800 focus:border-blue-500 focus:outline-none"
+        />
+      )}
+
+      {helperText && (
+        <p className="text-[11px] text-stone-500 leading-relaxed flex items-start gap-1.5">
+          <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+          <span>{helperText}</span>
+        </p>
+      )}
+    </div>
+  );
+};
 
 const SAUDI_BANKS_PRESETS = [
   'مصرف الراجحي',
@@ -973,7 +1128,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-3">
                       <label className="block font-bold text-stone-700 mb-1.5">
                         وصف المتجر المختصر (Tagline)
                       </label>
@@ -990,27 +1145,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       />
                     </div>
 
-                    <div>
+                    <div className="sm:col-span-3">
                       <label className="block font-bold text-stone-700 mb-1.5">
                         مدينة المتجر الرئيسية
                       </label>
-                      <select
-                        value={editableSettings.city || editableSettings.geoCity || 'الرياض'}
-                        onChange={(e) =>
-                          setEditableSettings({
-                            ...editableSettings,
-                            city: e.target.value,
-                            geoCity: e.target.value,
-                          })
+                      <SaudiCityPickerField
+                        value={editableSettings.city ?? editableSettings.geoCity ?? 'الرياض'}
+                        onChange={(nextCity) =>
+                          setEditableSettings((prev) => ({
+                            ...prev,
+                            city: nextCity,
+                            geoCity: nextCity,
+                          }))
                         }
-                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800 focus:bg-white focus:border-blue-500 focus:outline-none"
-                      >
-                        {Object.keys(SAUDI_CITIES_GEO).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
+                        helperText="سيظهر كباتن التوصيل النشطون في هذه المدينة تلقائياً لتوصيل طلبات متجرك وتحديد نطاق الشحن وظهور المتجر في البحث المحلي."
+                      />
                     </div>
 
                     <div className="sm:col-span-3">
@@ -3727,22 +3876,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       <label className="block font-bold text-stone-700 mb-1">
                         المدينة المستهدفة (GEO)
                       </label>
-                      <select
-                        value={editableSettings.geoCity || 'الرياض'}
-                        onChange={(e) =>
-                          setEditableSettings({
-                            ...editableSettings,
-                            geoCity: e.target.value,
-                          })
+                      <SaudiCityPickerField
+                        value={editableSettings.geoCity ?? editableSettings.city ?? 'الرياض'}
+                        onChange={(nextCity) =>
+                          setEditableSettings((prev) => ({
+                            ...prev,
+                            city: nextCity,
+                            geoCity: nextCity,
+                          }))
                         }
-                        className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-200 rounded-xl font-bold text-stone-800"
-                      >
-                        {Object.keys(SAUDI_CITIES_GEO).map((c) => (
-                          <option key={c} value={c}>
-                            {c} ({SAUDI_CITIES_GEO[c].cityEn})
-                          </option>
-                        ))}
-                      </select>
+                        showEnglishLabel
+                        compact
+                      />
                     </div>
 
                     <div>
@@ -4005,7 +4150,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       <LocationPickerModal
         isOpen={showStoreLocationPicker}
         onClose={() => setShowStoreLocationPicker(false)}
-        city={editableSettings.city || 'الرياض'}
+        city={editableSettings.city || editableSettings.geoCity || 'الرياض'}
         initialAddress={
           storeLocationPickerTarget === 'pickup'
             ? editableSettings.storePickupAddress

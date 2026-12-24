@@ -86,52 +86,175 @@ export const SAUDI_CITY_COORDINATES: Record<string, { lat: number; lng: number }
 export const ALL_SAUDI_CITIES: string[] = Object.keys(SAUDI_CITY_COORDINATES);
 
 /**
- * Normalizes Arabic city strings to allow accurate equivalence comparison:
- * e.g. "بريدة (القصيم)" === "بريدة"
- * "مكة" === "مكة المكرمة"
- * "مدينة العلا" === "العلا"
+ * Maps normalized Arabic/English variants and spelling aliases to canonical normalized Arabic names.
  */
-export function normalizeCityName(cityName?: string): string {
-  if (!cityName || typeof cityName !== 'string') return '';
-  let clean = cityName.trim();
+const SAUDI_CITY_ALIAS_GROUPS: Record<string, string[]> = {
+  'الرياض': ['الرياض', 'رياض', 'riyadh', 'al riyadh', 'ar riyadh', 'alriyadh'],
+  'جدة': ['جده', 'جدة', 'jeddah', 'jiddah', 'jidda', 'jedda'],
+  'مكة المكرمة': ['مكه', 'مكه المكرمه', 'مكة', 'مكة المكرمة', 'makkah', 'mecca', 'makka', 'makkah al mukarramah'],
+  'المدينة المنورة': ['المدينه', 'المدينه المنوره', 'المدينة', 'المدينة المنورة', 'مدينه', 'madinah', 'medina', 'al madinah', 'al medina', 'madina', 'al madinah al munawwarah'],
+  'العلا': ['العلا', 'العلي', 'علا', 'alula', 'al ula', 'alola', 'al ola', 'ula'],
+  'الدمام': ['الدمام', 'دمام', 'dammam', 'ad dammam', 'al dammam'],
+  'الخبر': ['الخبر', 'خبر', 'khobar', 'al khobar', 'alkhobar'],
+  'الظهران': ['الظهران', 'ظهران', 'dhahran', 'az zahran'],
+  'الأحساء': ['الاحساء', 'الاحسا', 'احساء', 'الحسا', 'الهفوف', 'هفوف', 'المبرز', 'مبرز', 'al ahsa', 'alahsa', 'ahsa', 'hasa', 'al hasa', 'hofuf', 'al hofuf', 'mubarraz'],
+  'القطيف': ['القطيف', 'قطيف', 'qatif', 'al qatif'],
+  'الجبيل': ['الجبيل', 'جبيل', 'jubail', 'al jubail'],
+  'الجبيل الصناعية': ['الجبيل الصناعيه', 'jubail industrial', 'jubail industrial city', 'al jubail industrial'],
+  'حفر الباطن': ['حفر الباطن', 'حفرالباطن', 'hafr al batin', 'hafar al batin', 'hafr albatin', 'hafralbatin'],
+  'الخرج': ['الخرج', 'خرج', 'kharj', 'al kharj', 'alkharj'],
+  'الدوادمي': ['الدوادمي', 'دوادمي', 'dawadmi', 'al dawadmi', 'ad dawadimi'],
+  'بريدة': ['بريده', 'بريدة', 'القصيم', 'قصيم', 'buraydah', 'buraidah', 'qassim', 'al qassim', 'alqassim'],
+  'عنيزة': ['عنيزه', 'عنيزة', 'unaizah', 'onaizah', 'unayzah'],
+  'الرس': ['الرس', 'رس', 'ar rass', 'al rass', 'rass'],
+  'حائل': ['حايل', 'حائل', 'hail', 'ha il'],
+  'أبها': ['ابها', 'أبها', 'abha'],
+  'خميس مشيط': ['خميس', 'خميس مشيط', 'khamis mushait', 'khamis mushayt', 'khamis'],
+  'محايل عسير': ['محايل', 'محايل عسير', 'muhayil', 'muhayil asir', 'mahayil'],
+  'بيشة': ['بيشه', 'بيشة', 'bisha', 'bishah'],
+  'بيش': ['بيش', 'baish', 'baysh', 'bish'],
+  'جازان': ['جازان', 'جيزان', 'jazan', 'jizan'],
+  'صبيا': ['صبيا', 'sabya', 'sabia'],
+  'أبو عريش': ['ابو عريش', 'ابوعريش', 'أبو عريش', 'abu arish', 'abuarish'],
+  'صامطة': ['صامطه', 'صامطة', 'samtah', 'samta'],
+  'نجران': ['نجران', 'najran'],
+  'شرورة': ['شروره', 'شرورة', 'sharurah', 'sharura'],
+  'تبوك': ['تبوك', 'tabuk', 'tabouk'],
+  'ينبع': ['ينبع', 'yanbu', 'yanbu al bahr'],
+  'الطائف': ['الطايف', 'الطائف', 'طايف', 'طائف', 'taif', 'al taif', 'at taif'],
+  'عرعر': ['عرعر', 'arar'],
+  'سكاكا': ['سكاكا', 'الجوف', 'sakaka', 'skaka', 'al jouf', 'jouf', 'al jawf'],
+  'القريات': ['القريات', 'قريات', 'qurayyat', 'al qurayyat', 'gurayat'],
+  'وادي الدواسر': ['وادي الدواسر', 'wadi ad dawasir', 'wadi al dawasir', 'wadi dawasir'],
+  'الباحة': ['الباحه', 'الباحة', 'باحه', 'al baha', 'albaha', 'baha', 'al bahah', 'bahah'],
+  'بلجرشي': ['بلجرشي', 'baljurashi', 'baljarashi'],
+  'القنفذة': ['القنفذه', 'القنفذة', 'قنفذه', 'qunfudhah', 'al qunfudhah', 'qunfudah', 'al qunfudah'],
+  'رابغ': ['رابغ', 'rabigh'],
+  'الليث': ['الليث', 'ليث', 'al lith', 'lith'],
+  'المجمعة': ['المجمعه', 'المجمعة', 'مجمعه', 'al majmaah', 'majmaah', 'almajmaah', 'al majma ah'],
+  'الزلفي': ['الزلفي', 'زلفي', 'zulfi', 'az zulfi', 'al zulfi'],
+  'شقراء': ['شقراء', 'شقرا', 'shaqra'],
+  'الأفلاج': ['الافلاج', 'الأفلاج', 'افلاج', 'al aflaj', 'aflaj'],
+  'الخفجي': ['الخفجي', 'خفجي', 'khafji', 'al khafji'],
+  'بقيق': ['بقيق', 'buqayq', 'abqaiq'],
+  'رأس تنورة': ['راس تنوره', 'رأس تنورة', 'ras tanura', 'ras tanurah'],
+  'النعيرية': ['النعيريه', 'النعيرية', 'نعيريه', 'nairyah', 'an nairiyah', 'al nairiyah'],
+  'البكيرية': ['البكيريه', 'البكيرية', 'بكيريه', 'al bukayriyah', 'bukayriyah'],
+  'المذنب': ['المذنب', 'مذنب', 'al mithnab', 'mithnab'],
+  'ضباء': ['ضباء', 'ضبا', 'duba'],
+  'أملج': ['املج', 'أملج', 'umluj'],
+  'الوجه': ['الوجه', 'وجه', 'al wajh', 'wajh'],
+  'حقل': ['حقل', 'haql'],
+  'رفحاء': ['رفحاء', 'رفحا', 'rafha'],
+  'طريف': ['طريف', 'turaif', 'turayf'],
+  'دومة الجندل': ['دومه الجندل', 'دومة الجندل', 'dumat al jandal', 'dawmat al jandal'],
+  'طبرجل': ['طبرجل', 'tubarjal', 'tabarjal'],
+  'أحد رفيدة': ['احد رفيده', 'أحد رفيدة', 'ahad rafidah', 'ahad rufaidah'],
+  'النماص': ['النماص', 'نماص', 'al namas', 'namas'],
+  'تنومة': ['تنومه', 'تنومة', 'tanomah', 'tanumah'],
+  'الدرب': ['الدرب', 'درب', 'al darb', 'darb'],
+  'الخرمة': ['الخرمه', 'الخرمة', 'خرمه', 'al khurma', 'khurma'],
+  'تربة': ['تربه', 'تربة', 'turubah', 'turabah'],
+  'رنية': ['رنيه', 'رنية', 'ranyah', 'ranya'],
+  'المزاحمية': ['المزاحميه', 'المزاحمية', 'مزاحميه', 'al muzahmiyah', 'muzahmiyah'],
+  'حوطة بني تميم': ['حوطه بني تميم', 'حوطة بني تميم', 'hotat bani tamim', 'hawtat bani tamim'],
+  'السليل': ['السليل', 'سليل', 'as sulayyil', 'al sulayyil', 'sulayyil'],
+  'الغاط': ['الغاط', 'غاط', 'al ghat', 'ghat'],
+  'ثادق': ['ثادق', 'thadiq'],
+  'حريملاء': ['حريملاء', 'حريملا', 'huraymila', 'huraimila'],
+  'الدرعية': ['الدرعيه', 'الدرعية', 'درعيه', 'diriyah', 'ad diriyah', 'al diriyah'],
+  'بدر': ['بدر', 'badr'],
+  'خيبر': ['خيبر', 'khaybar', 'khaibar'],
+  'مهد الذهب': ['مهد الذهب', 'mahd adh dhahab', 'mahd al dhahab'],
+  'القيصومة': ['القيصومه', 'القيصومة', 'قيصومه', 'qaisumah', 'al qaisumah'],
+};
 
-  // Strip common prefixes
-  clean = clean.replace(/^(مدينة|محافظة|منطقة)\s+/g, '');
-
-  // Strip parentheses and anything inside (e.g. " (القصيم)")
-  clean = clean.replace(/\(.*?\)/g, '');
-
-  // Normalize Arabic letters (أ إ آ -> ا, ة -> ه)
-  clean = clean
+function sanitizeCityKey(raw: string): string {
+  return raw
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/[-–—_/.,'`’]+/g, ' ')
+    .replace(/^(مدينة|محافظة|منطقة|إمارة|امارة)\s+/g, '')
+    .replace(/^(city of|province of|region of)\s+/gi, '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
-    .trim();
+    .replace(/ئ/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
-  // Common aliases
-  if (clean === 'مكه' || clean === 'مكه المكرمه') return 'مكة المكرمة';
-  if (clean === 'المدينه' || clean === 'المدينه المنوره') return 'المدينة المنورة';
-  if (clean === 'بريده' || clean === 'القصيم') return 'بريدة';
-  if (clean === 'حفرالباطن') return 'حفر الباطن';
-  if (clean === 'ابوعريش') return 'أبو عريش';
-  if (clean === 'خميس' || clean === 'خميس مشيط') return 'خميس مشيط';
-  if (clean === 'الحسا' || clean === 'الهفوف' || clean === 'المبرز') return 'الأحساء';
+const SAUDI_CITY_ALIAS_LOOKUP: Map<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const [canonical, aliases] of Object.entries(SAUDI_CITY_ALIAS_GROUPS)) {
+    const allTerms = [canonical, ...aliases];
+    for (const term of allTerms) {
+      const key = sanitizeCityKey(term);
+      if (key) {
+        map.set(key, canonical);
+        // Also support collapsed spaceless key for Latin/Arabic compounds (e.g. "alula", "حفرالباطن")
+        const compact = key.replace(/\s+/g, '');
+        if (compact && !map.has(compact)) {
+          map.set(compact, canonical);
+        }
+      }
+    }
+  }
+  return map;
+})();
 
-  return clean;
+/**
+ * Normalizes Arabic and English Saudi city strings to canonical forms:
+ * e.g. "بريدة (القصيم)" -> "بريدة"
+ * "مكة" / "Makkah" / "Mecca" -> "مكة المكرمة"
+ * "مدينة العلا" / "العُلا" / "العلى" / "AlUla" / "Al-Ula" -> "العلا"
+ */
+export function normalizeCityName(cityName?: string): string {
+  if (!cityName || typeof cityName !== 'string') return '';
+  const key = sanitizeCityKey(cityName);
+  if (!key) return '';
+
+  const exactAlias = SAUDI_CITY_ALIAS_LOOKUP.get(key);
+  if (exactAlias) return exactAlias;
+
+  const compactAlias = SAUDI_CITY_ALIAS_LOOKUP.get(key.replace(/\s+/g, ''));
+  if (compactAlias) return compactAlias;
+
+  return key;
 }
 
 /**
- * Compares two Saudi city names accurately
+ * Returns the canonical display city name from ALL_SAUDI_CITIES when recognized,
+ * otherwise returns the trimmed raw input.
+ */
+export function getCanonicalSaudiCityName(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (SAUDI_CITY_COORDINATES[trimmed]) return trimmed;
+
+  const norm = normalizeCityName(trimmed);
+  if (!norm) return trimmed;
+
+  for (const displayCity of ALL_SAUDI_CITIES) {
+    if (normalizeCityName(displayCity) === norm) {
+      return displayCity;
+    }
+  }
+
+  return trimmed;
+}
+
+/**
+ * Compares two Saudi city names strictly by canonical normalized equality
+ * (no unsafe substring `.includes()` matching, so e.g. "بيش" != "بيشة").
  */
 export function isSameSaudiCity(cityA?: string, cityB?: string): boolean {
-  if (!cityA || !cityB) return false;
   const normA = normalizeCityName(cityA);
   const normB = normalizeCityName(cityB);
-
-  if (normA === normB) return true;
-  if (normA.includes(normB) || normB.includes(normA)) return true;
-
-  return false;
+  if (!normA || !normB) return false;
+  return normA === normB;
 }
 
 /**
@@ -147,9 +270,11 @@ export function getSaudiCityCoordinates(cityName?: string): { lat: number; lng: 
 
   // Normalized search
   const norm = normalizeCityName(cityName);
-  for (const [key, coords] of Object.entries(SAUDI_CITY_COORDINATES)) {
-    if (normalizeCityName(key) === norm || isSameSaudiCity(key, cityName)) {
-      return coords;
+  if (norm) {
+    for (const [key, coords] of Object.entries(SAUDI_CITY_COORDINATES)) {
+      if (normalizeCityName(key) === norm) {
+        return coords;
+      }
     }
   }
 
