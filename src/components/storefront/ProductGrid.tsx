@@ -1,7 +1,13 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Product, StoreSettings } from '../../types/store';
 import { ProductCard } from './ProductCard';
-import { SearchX, SlidersHorizontal, ChevronDown } from 'lucide-react';
+import { SearchX, SlidersHorizontal, MessageCircle } from 'lucide-react';
+import {
+  resolveGridColumns,
+  computeVirtualGridWindow,
+  sortProductsFast,
+  type ProductSortMode,
+} from '../../utils/virtualGrid';
 
 interface ProductGridProps {
   products: Product[];
@@ -13,9 +19,11 @@ interface ProductGridProps {
   isFiltered: boolean;
   isLoading?: boolean;
   isStoreClosed?: boolean;
+  searchQuery?: string;
+  onAskMerchant?: () => void;
 }
 
-const PAGE_SIZE = 40;
+const VIRTUALIZE_THRESHOLD = 48;
 
 export const ProductGrid: React.FC<ProductGridProps> = ({
   products,
@@ -27,15 +35,21 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
   isFiltered,
   isLoading = false,
   isStoreClosed = false,
+  searchQuery = '',
+  onAskMerchant,
 }) => {
-  const [sortBy, setSortBy] = useState<'default' | 'newest' | 'discount' | 'price-asc' | 'price-desc'>('default');
-  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
-  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const [sortBy, setSortBy] = useState<ProductSortMode>('default');
+  const gridWrapperRef = useRef<HTMLDivElement | null>(null);
+  const firstCardRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset pagination when filter or sort changes
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [products, sortBy]);
+  const [columns, setColumns] = useState<number>(() =>
+    typeof window !== 'undefined' ? resolveGridColumns(window.innerWidth) : 4
+  );
+  const [rowHeight, setRowHeight] = useState<number>(340);
+  const [scrollOffset, setScrollOffset] = useState<number>(0);
+  const [viewportHeight, setViewportHeight] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 900
+  );
 
   const brand = settings.brandTheme || {
     primaryColor: '#0B253F',
@@ -43,55 +57,114 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
   };
 
   const sortedProducts = useMemo(() => {
-    return [...products].sort((a, b) => {
-      const priceA = (a.salePrice && a.salePrice > 0 && a.salePrice < a.price) ? a.salePrice : a.price;
-      const priceB = (b.salePrice && b.salePrice > 0 && b.salePrice < b.price) ? b.salePrice : b.price;
-
-      if (sortBy === 'price-asc') return priceA - priceB;
-      if (sortBy === 'price-desc') return priceB - priceA;
-      if (sortBy === 'discount') {
-        const discA = (a.salePrice && a.salePrice > 0 && a.price > 0 && a.salePrice < a.price)
-          ? (a.price - a.salePrice) / a.price
-          : 0;
-        const discB = (b.salePrice && b.salePrice > 0 && b.price > 0 && b.salePrice < b.price)
-          ? (b.price - b.salePrice) / b.price
-          : 0;
-        return discB - discA;
-      }
-      if (sortBy === 'newest') {
-        return b.id.localeCompare(a.id);
-      }
-      // Default: featured first, then original order
-      if (a.featured && !b.featured) return -1;
-      if (!a.featured && b.featured) return 1;
-      return 0;
-    });
+    return sortProductsFast(products, sortBy);
   }, [products, sortBy]);
 
-  const visibleProducts = useMemo(() => {
-    return sortedProducts.slice(0, visibleCount);
-  }, [sortedProducts, visibleCount]);
+  const shouldVirtualize = sortedProducts.length > VIRTUALIZE_THRESHOLD;
 
-  const hasMore = visibleCount < sortedProducts.length;
+  const updateScrollWindow = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const wrapper = gridWrapperRef.current;
+    if (!wrapper) return;
+    const rect = wrapper.getBoundingClientRect();
+    const offsetInsideGrid = Math.max(0, -rect.top);
+    setScrollOffset((prev) => (Math.abs(prev - offsetInsideGrid) > 24 ? offsetInsideGrid : prev));
+    setViewportHeight((prev) => (prev !== window.innerHeight ? window.innerHeight : prev));
+  }, []);
 
-  // Infinite Scroll intersection observer: loads next batch seamlessly without freezing
+  // Track responsive column count & measured row height smoothly
   useEffect(() => {
-    if (!hasMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, sortedProducts.length));
-        }
-      },
-      { rootMargin: '400px' }
-    );
+    if (typeof window === 'undefined') return;
 
-    const el = loadMoreRef.current;
-    if (el) observer.observe(el);
-    return () => {
-      if (el) observer.unobserve(el);
+    const measureLayout = () => {
+      const containerWidth = gridWrapperRef.current?.clientWidth || window.innerWidth;
+      // Tailwind breakpoints apply to viewport width; for simulated 390px mobile preview use containerWidth if smaller
+      const effectiveWidth = Math.min(window.innerWidth, containerWidth < 640 ? containerWidth : window.innerWidth);
+      setColumns(resolveGridColumns(effectiveWidth));
+
+      const cardEl = firstCardRef.current;
+      if (cardEl) {
+        const measured = cardEl.getBoundingClientRect().height;
+        const gapPx = effectiveWidth >= 768 ? 20 : effectiveWidth >= 640 ? 16 : 12;
+        if (measured > 120) {
+          const nextRowH = Math.round(measured + gapPx);
+          setRowHeight((prev) => (Math.abs(prev - nextRowH) > 4 ? nextRowH : prev));
+        }
+      }
+      updateScrollWindow();
     };
-  }, [hasMore, sortedProducts.length]);
+
+    measureLayout();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && gridWrapperRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        measureLayout();
+      });
+      resizeObserver.observe(gridWrapperRef.current);
+    }
+
+    window.addEventListener('resize', measureLayout, { passive: true });
+    return () => {
+      window.removeEventListener('resize', measureLayout);
+      resizeObserver?.disconnect();
+    };
+  }, [updateScrollWindow, sortedProducts.length]);
+
+  // rAF-throttled scroll listener — only active when virtualizing large catalogs
+  useEffect(() => {
+    if (!shouldVirtualize || typeof window === 'undefined') return;
+
+    let rafId: number | null = null;
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updateScrollWindow();
+      });
+    };
+
+    updateScrollWindow();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [shouldVirtualize, updateScrollWindow]);
+
+  // Reset scroll offset smoothly when filter/sort changes
+  useEffect(() => {
+    setScrollOffset(0);
+    updateScrollWindow();
+  }, [products, sortBy, updateScrollWindow]);
+
+  const virtualWindow = useMemo(() => {
+    if (!shouldVirtualize) {
+      return {
+        totalRows: Math.ceil(sortedProducts.length / Math.max(1, columns)),
+        startRow: 0,
+        endRow: Math.max(0, Math.ceil(sortedProducts.length / Math.max(1, columns)) - 1),
+        startIndex: 0,
+        endIndex: sortedProducts.length,
+        topSpacerPx: 0,
+        bottomSpacerPx: 0,
+      };
+    }
+    return computeVirtualGridWindow({
+      totalItems: sortedProducts.length,
+      columns,
+      rowHeight,
+      scrollOffset,
+      viewportHeight,
+      overscanRows: 3,
+    });
+  }, [shouldVirtualize, sortedProducts.length, columns, rowHeight, scrollOffset, viewportHeight]);
+
+  const visibleProducts = useMemo(() => {
+    return sortedProducts.slice(virtualWindow.startIndex, virtualWindow.endIndex);
+  }, [sortedProducts, virtualWindow.startIndex, virtualWindow.endIndex]);
+
+  const trimmedQuery = searchQuery.trim();
 
   return (
     <section className="space-y-4">
@@ -100,7 +173,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">المنتجات</span>
           <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg font-mono tabular-nums text-xs font-bold">
-            {sortedProducts.length}
+            {sortedProducts.length.toLocaleString('en-US')}
           </span>
           {isFiltered && (
             <button
@@ -119,7 +192,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
           <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'default' | 'newest' | 'discount' | 'price-asc' | 'price-desc')}
+            onChange={(e) => setSortBy(e.target.value as ProductSortMode)}
             aria-label="ترتيب المنتجات"
             className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/15 cursor-pointer"
           >
@@ -147,16 +220,28 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
           ))}
         </div>
       ) : sortedProducts.length === 0 ? (
-        <div className="py-16 text-center space-y-3 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
+        <div className="py-14 text-center space-y-3 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
           <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
             <SearchX className="w-6 h-6" />
           </div>
           <h3 className="text-sm font-bold text-slate-800">لا توجد نتائج مطابقة لبحثك</h3>
           <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-            جرب البحث بكلمات أخرى أو اختر قسماً مختلفاً من القائمة أعلاه.
+            لم تجد ما تبحث عنه؟ يمكنك سؤال التاجر مباشرة للتحقق من توفره أو جرب كلمات أخرى.
           </p>
-          {isFiltered && (
-            <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+            {onAskMerchant && (
+              <button
+                type="button"
+                onClick={onAskMerchant}
+                className="px-5 py-2.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {trimmedQuery ? `اسأل التاجر عن «${trimmedQuery}»` : 'اسأل التاجر مباشرة'}
+                </span>
+              </button>
+            )}
+            {isFiltered && (
               <button
                 type="button"
                 onClick={onResetFilters}
@@ -165,39 +250,40 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
               >
                 عرض كل المنتجات
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       ) : (
-        <>
+        <div ref={gridWrapperRef} data-testid="virtual-product-grid">
+          {virtualWindow.topSpacerPx > 0 && (
+            <div style={{ height: `${virtualWindow.topSpacerPx}px` }} aria-hidden="true" />
+          )}
+
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
-            {visibleProducts.map((product) => (
-              <ProductCard
+            {visibleProducts.map((product, idx) => (
+              <div
                 key={product.id}
-                product={product}
-                settings={settings}
-                onSelectProduct={onSelectProduct}
-                onQuickAdd={onQuickAdd}
-                isAddedJustNow={justAddedId === product.id}
-                isStoreClosed={isStoreClosed}
-              />
+                ref={idx === 0 ? firstCardRef : undefined}
+                className="min-w-0 flex"
+              >
+                <div className="w-full">
+                  <ProductCard
+                    product={product}
+                    settings={settings}
+                    onSelectProduct={onSelectProduct}
+                    onQuickAdd={onQuickAdd}
+                    isAddedJustNow={justAddedId === product.id}
+                    isStoreClosed={isStoreClosed}
+                  />
+                </div>
+              </div>
             ))}
           </div>
 
-          {/* Infinite Scroll trigger & Manual Fallback Button */}
-          {hasMore && (
-            <div ref={loadMoreRef} className="py-8 flex flex-col items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE * 2, sortedProducts.length))}
-                className="px-6 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs flex items-center gap-2 cursor-pointer transition-all active:scale-95"
-              >
-                <span>عرض المزيد من المنتجات ({sortedProducts.length - visibleCount} متبقي)</span>
-                <ChevronDown className="w-4 h-4 text-slate-400" />
-              </button>
-            </div>
+          {virtualWindow.bottomSpacerPx > 0 && (
+            <div style={{ height: `${virtualWindow.bottomSpacerPx}px` }} aria-hidden="true" />
           )}
-        </>
+        </div>
       )}
     </section>
   );

@@ -200,9 +200,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
     price: 180,
     salePrice: 150,
     variants: [],
-    imageUrl: 'https://images.unsplash.com/photo-1587049352846-4a222e784d38?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/sidr-honey.jpg',
     galleryImages: [
-      'https://images.unsplash.com/photo-1587049352846-4a222e784d38?auto=format&fit=crop&w=800&q=80',
+      '/images/sidr-honey.jpg',
     ],
     description:
       'عسل سدر بلدي نقي 100% مستخرج من مناحل جنوب المملكة الجبلية غني بالفوائد الغذائية، متوفر بالطلب بالكيلوجرام والكسور (نصف كيلو، كيلو ونصف، وغيرها).',
@@ -220,9 +220,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
     category: 'أقمشة ومنسوجات',
     price: 65,
     variants: ['أبيض ناصع', 'بيج صحراوي', 'كحلي ليلي'],
-    imageUrl: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/italian-linen.jpg',
     galleryImages: [
-      'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=800&q=80',
+      '/images/italian-linen.jpg',
     ],
     description:
       'قماش كتان طبيعي نقي 100% عالي الجودة والنعومة، مناسب للملابس الصيفية والعبايات والديكور المنزلي. يُقاس ويُباع بالمتر مع إمكانية طلب كسور الأمتار.',
@@ -527,11 +527,14 @@ export class StoreStorage {
   }
 
   static saveProducts(products: Product[]): void {
-    const cleanList = Array.isArray(products)
-      ? products.map((p) => JSON.parse(JSON.stringify(p)))
-      : [];
+    const cleanList = Array.isArray(products) ? products.slice() : [];
     memoryProductsMirror = cleanList;
-    safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(cleanList));
+    // Skip attempting to serialize >120 items into 5MB localStorage (full catalog lives in memory + IndexedDB + server/cloud)
+    const storageSlice =
+      cleanList.length > 120
+        ? cleanList.slice(0, 50).map(stripBulkyBase64FromProduct)
+        : cleanList;
+    safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(storageSlice));
     this.dispatchUpdate();
   }
 
@@ -620,9 +623,13 @@ export class StoreStorage {
       safeSetLocalStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(data.settings));
     }
     if (Array.isArray(data.products)) {
-      const clonedProds = data.products.map((p) => JSON.parse(JSON.stringify(p)));
-      memoryProductsMirror = clonedProds;
-      safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(clonedProds));
+      const nextProds = data.products.slice();
+      memoryProductsMirror = nextProds;
+      const storageSlice =
+        nextProds.length > 120
+          ? nextProds.slice(0, 50).map(stripBulkyBase64FromProduct)
+          : nextProds;
+      safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(storageSlice));
     }
 
     // Merge existing and incoming orders to guarantee orders never disappear on reload

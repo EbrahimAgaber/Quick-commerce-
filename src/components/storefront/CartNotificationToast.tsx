@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Product, StoreSettings, getProductUnitLabel } from '../../types/store';
 import { CheckCircle2, ShoppingBag, X, ChevronLeft, CreditCard } from 'lucide-react';
+import { ProductImage } from '../common/ProductImage';
 
 interface CartNotificationToastProps {
   isOpen: boolean;
@@ -78,11 +79,17 @@ export const CartNotificationToast: React.FC<CartNotificationToastProps> = ({
 
         {/* Product preview */}
         <div className="flex items-center gap-3 bg-stone-50/80 p-2 rounded-xl border border-stone-100">
-          <img
-            src={product.imageUrl || 'https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&q=80&w=200'}
+          <ProductImage
+            src={product.imageUrl}
             alt={product.name}
-            className="w-11 h-11 object-cover rounded-lg shrink-0 border border-stone-200/60"
-            loading="lazy"
+            category={product.category}
+            size="xs"
+            width={88}
+            height={88}
+            accentColor={brand.accentColor}
+            primaryColor={brand.primaryColor}
+            className="w-11 h-11 rounded-lg shrink-0 border border-stone-200/60 overflow-hidden"
+            imgClassName="w-full h-full object-cover"
           />
           <div className="min-w-0 flex-1">
             <h4 className="text-xs font-bold text-stone-900 truncate">

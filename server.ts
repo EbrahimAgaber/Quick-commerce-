@@ -130,15 +130,13 @@ export async function writeStoresToDisk(stores: StoreInstance[]): Promise<void> 
 
   writeQueuePromise = writeQueuePromise.then(async () => {
     const tempFile = `${STORES_DB_PATH}.${process.pid}.${Date.now()}.tmp`;
-    const payload = JSON.stringify(
-      {
-        version: '2.0.0',
-        updatedAt: new Date().toISOString(),
-        stores,
-      },
-      null,
-      2
-    );
+    const totalProducts = stores.reduce((sum, s) => sum + (Array.isArray(s?.products) ? s.products.length : 0), 0);
+    const envelope = {
+      version: '2.0.0',
+      updatedAt: new Date().toISOString(),
+      stores,
+    };
+    const payload = totalProducts > 250 ? JSON.stringify(envelope) : JSON.stringify(envelope, null, 2);
 
     try {
       await fs.promises.writeFile(tempFile, payload, 'utf-8');
@@ -1052,14 +1050,19 @@ export async function handleLocalStoreApiRequest(
         }
       }
 
-      // Verify items, compute subtotal and check stock
+      // Verify items, compute subtotal and check stock using O(1) product index lookup
       let subtotal = 0;
       const verifiedItems: any[] = [];
       const updatedProducts = [...storeProducts];
+      const productIndexById = new Map<string, number>();
+      for (let i = 0; i < updatedProducts.length; i++) {
+        const p = updatedProducts[i];
+        if (p && p.id) productIndexById.set(p.id, i);
+      }
 
       for (const item of items) {
         const qty = Number(item.qty) || 1;
-        const pIdx = updatedProducts.findIndex((p) => p.id === item.productId);
+        const pIdx = productIndexById.get(item.productId) ?? -1;
         if (pIdx < 0) {
           sendJson(res, 400, { success: false, error: `المنتج المطلوب غير موجود في المتجر.` });
           return true;
@@ -1138,11 +1141,12 @@ export async function handleLocalStoreApiRequest(
         ? storeSettings.standardShippingRate
         : 25;
 
-      if (!isPickup && storeSettings.freeShippingThreshold && subtotal >= storeSettings.freeShippingThreshold) {
+      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+      if (!isPickup && storeSettings.freeShippingThreshold && discountedSubtotal >= storeSettings.freeShippingThreshold) {
         shippingFee = 0;
       }
 
-      const grandTotal = Math.max(0, subtotal - discountAmount + shippingFee);
+      const grandTotal = Math.max(0, discountedSubtotal + shippingFee);
       const complianceType = getZatcaComplianceType(storeSettings);
       const vatCalc = calculateVatBreakdown(
         grandTotal,
@@ -1188,7 +1192,7 @@ export async function handleLocalStoreApiRequest(
         vatAmount: vatCalc.vatAmount,
         vatRate: vatCalc.vatRate,
         zatcaComplianceType: complianceType,
-        status: isOnline ? 'In Progress' : 'Received',
+        status: isOnline ? 'Pending Payment' : 'Received',
         trackingNotes: isBankTransfer
           ? 'تحويل بنكي — تم إرفاق إيصال التحويل وبانتظار مراجعة التاجر واعتماد الدفع.'
           : isOnline

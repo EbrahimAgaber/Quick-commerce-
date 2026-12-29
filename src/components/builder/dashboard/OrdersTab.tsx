@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import {
   Truck,
   Download,
@@ -62,7 +62,13 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 }) => {
   const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatus | 'ALL'>('ALL');
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
+  const deferredOrderSearchQuery = useDeferredValue(orderSearchQuery);
+  const [visibleOrdersLimit, setVisibleOrdersLimit] = useState(40);
   const [previewReceiptOrder, setPreviewReceiptOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    setVisibleOrdersLimit(40);
+  }, [orderStatusFilter, deferredOrderSearchQuery]);
 
   useEffect(() => {
     if (!previewReceiptOrder) return;
@@ -229,7 +235,34 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
     return Object.values(map).sort((a, b) => b.qty - a.qty).slice(0, 5);
   }, [validOrders]);
 
+  // Single-pass status counts so filter pills never scan dedupedOrders 10 times per render
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      ALL: dedupedOrders.length,
+      'Pending Payment': 0,
+      Received: 0,
+      Paid: 0,
+      'In Progress': 0,
+      'Out for Delivery': 0,
+      Delivered: 0,
+      'Return Requested': 0,
+      Returned: 0,
+      'Payment Failed': 0,
+      Cancelled: 0,
+    };
+    for (let i = 0; i < dedupedOrders.length; i++) {
+      const st = dedupedOrders[i].status;
+      if (st === 'Returned' || st === 'Refunded' || st === 'Partially Refunded') {
+        counts.Returned += 1;
+      } else if (counts[st] !== undefined) {
+        counts[st] += 1;
+      }
+    }
+    return counts;
+  }, [dedupedOrders]);
+
   const filteredOrders = useMemo(() => {
+    const q = deferredOrderSearchQuery.toLowerCase().trim();
     return dedupedOrders.filter((ord) => {
       if (orderStatusFilter !== 'ALL') {
         if (orderStatusFilter === 'Returned') {
@@ -240,8 +273,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           return false;
         }
       }
-      if (orderSearchQuery.trim()) {
-        const q = orderSearchQuery.toLowerCase().trim();
+      if (q) {
         const matchId = ord.id.toLowerCase().includes(q);
         const matchName = ord.customerName.toLowerCase().includes(q);
         const matchPhone = ord.customerPhone.toLowerCase().includes(q);
@@ -250,7 +282,12 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
       }
       return true;
     });
-  }, [dedupedOrders, orderStatusFilter, orderSearchQuery]);
+  }, [dedupedOrders, orderStatusFilter, deferredOrderSearchQuery]);
+
+  const visibleOrders = useMemo(
+    () => filteredOrders.slice(0, visibleOrdersLimit),
+    [filteredOrders, visibleOrdersLimit]
+  );
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
@@ -391,17 +428,17 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs font-bold">
             {(
               [
-                { id: 'ALL', label: 'الكل', count: dedupedOrders.length, alwaysShow: true },
-                { id: 'Pending Payment', label: 'بانتظار الدفع', count: dedupedOrders.filter((o) => o.status === 'Pending Payment').length, alwaysShow: false },
-                { id: 'Received', label: 'تم الاستلام', count: dedupedOrders.filter((o) => o.status === 'Received').length, alwaysShow: true },
-                { id: 'Paid', label: 'مدفوع', count: dedupedOrders.filter((o) => o.status === 'Paid').length, alwaysShow: false },
-                { id: 'In Progress', label: 'قيد التجهيز', count: dedupedOrders.filter((o) => o.status === 'In Progress').length, alwaysShow: true },
-                { id: 'Out for Delivery', label: 'جاري التوصيل', count: dedupedOrders.filter((o) => o.status === 'Out for Delivery').length, alwaysShow: true },
-                { id: 'Delivered', label: 'مكتمل', count: dedupedOrders.filter((o) => o.status === 'Delivered').length, alwaysShow: true },
-                { id: 'Return Requested', label: 'طلبات استرجاع', count: dedupedOrders.filter((o) => o.status === 'Return Requested').length, alwaysShow: false },
-                { id: 'Returned', label: 'مرتجع / مسترد', count: dedupedOrders.filter((o) => o.status === 'Returned' || o.status === 'Refunded' || o.status === 'Partially Refunded').length, alwaysShow: false },
-                { id: 'Payment Failed', label: 'فشل الدفع', count: dedupedOrders.filter((o) => o.status === 'Payment Failed').length, alwaysShow: false },
-                { id: 'Cancelled', label: 'ملغي', count: dedupedOrders.filter((o) => o.status === 'Cancelled').length, alwaysShow: false },
+                { id: 'ALL', label: 'الكل', count: statusCounts.ALL, alwaysShow: true },
+                { id: 'Pending Payment', label: 'بانتظار الدفع', count: statusCounts['Pending Payment'], alwaysShow: false },
+                { id: 'Received', label: 'تم الاستلام', count: statusCounts.Received, alwaysShow: true },
+                { id: 'Paid', label: 'مدفوع', count: statusCounts.Paid, alwaysShow: false },
+                { id: 'In Progress', label: 'قيد التجهيز', count: statusCounts['In Progress'], alwaysShow: true },
+                { id: 'Out for Delivery', label: 'جاري التوصيل', count: statusCounts['Out for Delivery'], alwaysShow: true },
+                { id: 'Delivered', label: 'مكتمل', count: statusCounts.Delivered, alwaysShow: true },
+                { id: 'Return Requested', label: 'طلبات استرجاع', count: statusCounts['Return Requested'], alwaysShow: false },
+                { id: 'Returned', label: 'مرتجع / مسترد', count: statusCounts.Returned, alwaysShow: false },
+                { id: 'Payment Failed', label: 'فشل الدفع', count: statusCounts['Payment Failed'], alwaysShow: false },
+                { id: 'Cancelled', label: 'ملغي', count: statusCounts.Cancelled, alwaysShow: false },
               ] as const
             )
               .filter((st) => st.alwaysShow || st.count > 0 || orderStatusFilter === st.id)
@@ -471,7 +508,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         <>
           {/* Mobile Order Cards */}
           <div className="grid grid-cols-1 gap-3 md:hidden">
-            {filteredOrders.map((ord) => (
+            {visibleOrders.map((ord) => (
               <div
                 key={ord.id}
                 className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3 shadow-2xs"
@@ -673,7 +710,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredOrders.map((ord) => (
+                {visibleOrders.map((ord) => (
                   <tr key={ord.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="px-4 py-3.5 font-mono font-black text-[#2563EB] whitespace-nowrap">
                       <div>#{ord.id}</div>
@@ -863,6 +900,18 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
               </tbody>
             </table>
           </div>
+
+          {filteredOrders.length > visibleOrders.length && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleOrdersLimit((prev) => prev + 40)}
+                className="px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs cursor-pointer transition-colors"
+              >
+                عرض المزيد من الطلبات ({filteredOrders.length - visibleOrders.length} متبقي)
+              </button>
+            </div>
+          )}
         </>
       )}
 

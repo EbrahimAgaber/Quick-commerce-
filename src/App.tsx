@@ -36,6 +36,7 @@ import { ProductModal } from './components/storefront/ProductModal';
 import { CartDrawer } from './components/storefront/CartDrawer';
 import { CartNotificationToast } from './components/storefront/CartNotificationToast';
 import { OrderSuccessModal } from './components/storefront/OrderSuccessModal';
+import { QuickReachMerchantButton } from './components/storefront/QuickReachMerchantButton';
 import { MerchantAuthGate } from './components/auth/MerchantAuthGate';
 import { Footer } from './components/layout/Footer';
 import { OrderNotificationToast } from './components/common/OrderNotificationToast';
@@ -547,6 +548,7 @@ export default function App() {
     variant?: string;
   } | null>(null);
   const [isCartToastOpen, setIsCartToastOpen] = useState(false);
+  const [quickReachTrigger, setQuickReachTrigger] = useState(0);
   const [isMobileSearchExpanded, setIsMobileSearchExpanded] = useState(false);
   const [mobileActiveTab, setMobileActiveTab] = useState<'store' | 'search' | 'tracker' | 'cart' | 'dashboard'>('store');
   const [pendingOrderIdToOpen, setPendingOrderIdToOpen] = useState<string | null>(() => initialRoute.dashboardOrderId);
@@ -950,18 +952,22 @@ export default function App() {
     safeSetLocalStorage(cartStorageKey, JSON.stringify(cart));
   }, [cart, cartStorageKey]);
 
-  // Derived Category Lists & Counts
-  const categories = useMemo(() => {
-    const cats = Array.from(new Set(products.map((p) => p.category))).filter(Boolean);
-    return cats;
-  }, [products]);
-
-  const categoryCounts = useMemo(() => {
+  // Single-pass derived Category Lists & Counts (avoids iterating 5,000+ products twice)
+  const { categories, categoryCounts } = useMemo(() => {
     const counts: Record<string, number> = { all: products.length };
-    products.forEach((p) => {
-      counts[p.category] = (counts[p.category] || 0) + 1;
-    });
-    return counts;
+    const cats: string[] = [];
+    for (let i = 0; i < products.length; i++) {
+      const cat = products[i].category;
+      if (cat) {
+        if (counts[cat] === undefined) {
+          cats.push(cat);
+          counts[cat] = 1;
+        } else {
+          counts[cat] += 1;
+        }
+      }
+    }
+    return { categories: cats, categoryCounts: counts };
   }, [products]);
 
   // Pre-compute normalized search index per product so keystrokes don't re-run Arabic regexes on every item
@@ -1155,7 +1161,7 @@ export default function App() {
           category: 'الطلبات السابقة',
           price: item.price || 0,
           variants: item.variant ? [item.variant] : [],
-          imageUrl: item.imageUrl || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400&q=80',
+          imageUrl: item.imageUrl || '',
           galleryImages: [],
           description: '',
           featured: false,
@@ -1182,7 +1188,7 @@ export default function App() {
           category: 'الطلبات السابقة',
           price: Math.round(order.subtotal / Math.max(1, parts.length)),
           variants: [],
-          imageUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400&q=80',
+          imageUrl: '',
           galleryImages: [],
           description: '',
           featured: false,
@@ -1228,11 +1234,11 @@ export default function App() {
   };
 
   const handleUpdateProducts = (newProducts: Product[]) => {
-    const clonedProducts: Product[] = JSON.parse(JSON.stringify(newProducts || []));
-    StoreStorage.saveProducts(clonedProducts);
-    setProducts(clonedProducts);
+    const nextProducts: Product[] = Array.isArray(newProducts) ? newProducts.slice() : [];
+    StoreStorage.saveProducts(nextProducts);
+    setProducts(nextProducts);
     setActiveStore((prev) => {
-      const updatedStore: StoreInstance = { ...prev, products: clonedProducts };
+      const updatedStore: StoreInstance = { ...prev, products: nextProducts };
       StoreManager.updateStore(updatedStore, { immediateSync: true });
       return updatedStore;
     });
@@ -1809,6 +1815,8 @@ export default function App() {
                     onResetFilters={handleResetFilters}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
                     isStoreClosed={isStoreClosed}
+                    searchQuery={searchQuery}
+                    onAskMerchant={() => setQuickReachTrigger((n) => n + 1)}
                   />
                 </div>
 
@@ -1890,6 +1898,8 @@ export default function App() {
                     onResetFilters={handleResetFilters}
                     isFiltered={activeCategory !== 'all' || !!searchQuery}
                     isStoreClosed={isStoreClosed}
+                    searchQuery={searchQuery}
+                    onAskMerchant={() => setQuickReachTrigger((n) => n + 1)}
                   />
                 )}
               </div>
@@ -1950,6 +1960,28 @@ export default function App() {
             onOpenDashboard={() => setViewMode('dashboard')}
             isStoreOwner={isStoreOwner}
             isDashboardActive={false}
+          />
+
+          {/* Floating Quick-Reach Merchant Button (Shopper instant help when an item isn't found) */}
+          <QuickReachMerchantButton
+            settings={settings}
+            searchQuery={searchQuery}
+            activeCategory={activeCategory}
+            openTrigger={quickReachTrigger}
+            hidden={
+              isCartOpen ||
+              isCheckoutOpen ||
+              Boolean(selectedProduct) ||
+              Boolean(completedOrder) ||
+              isCartToastOpen ||
+              isAuthModalOpen ||
+              isTrackerOpen ||
+              isPoliciesOpen ||
+              isBrandStudioOpen ||
+              isNewStoreWizardOpen ||
+              isCaptainPortalOpen ||
+              isPlatformOwnerPortalOpen
+            }
           />
         </>
       )}

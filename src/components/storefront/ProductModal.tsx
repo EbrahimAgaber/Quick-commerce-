@@ -162,11 +162,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     onBuyNow(product, selectedVariant, finalQty);
   };
 
-  const handleAskOnWhatsApp = () => {
-    const text = `مرحباً، أود الاستفسار عن: *${product.name}* (الكمية: ${quantity} ${unitLabel || 'حبة'}) عبر متجر ${settings.storeName}`;
-    const url = createWhatsAppUrl(settings.whatsappNumber, text);
-    window.open(url, '_blank');
-  };
+  const whatsappInquiryUrl = settings.whatsappNumber
+    ? createWhatsAppUrl(
+        settings.whatsappNumber,
+        `مرحباً، أود الاستفسار عن: *${product.name}* (الكمية: ${quantity} ${unitLabel || 'حبة'}) عبر متجر ${settings.storeName}`
+      )
+    : '';
 
   const handleShareProduct = () => {
     const shareUrl = storeSlug
@@ -531,15 +532,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           )}
 
           {/* Quick WhatsApp Inquiry */}
-          {settings.whatsappNumber && (
-            <button
-              type="button"
-              onClick={handleAskOnWhatsApp}
+          {whatsappInquiryUrl && (
+            <a
+              href={whatsappInquiryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
               className="w-full min-h-[40px] py-2 px-3 rounded-lg text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center gap-1.5 transition-colors border border-emerald-200/50 cursor-pointer active:scale-98"
             >
               <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
               <span>استفسار مباشر عن المنتج عبر الواتساب</span>
-            </button>
+            </a>
           )}
         </div>
       </div>

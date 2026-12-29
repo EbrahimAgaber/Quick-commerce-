@@ -74,6 +74,8 @@ const inFlightStoreFetches = new Map<string, Promise<StoreInstance | null>>();
 const syncDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let localServerSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSyncedServerPayloadHash: string | null = null;
+const lastPersistedProductsRef = new Map<string, Product[]>();
+const lastSyncedFirestoreProductsRef = new Map<string, Product[]>();
 
 /**
  * Generates a collision-resistant unique product ID using crypto.randomUUID() when available.
@@ -367,43 +369,57 @@ export class StoreManager {
 
   static saveAllStores(stores: StoreInstance[], options?: { skipLocalServerSync?: boolean }): void {
     memoryStoresCache = stores;
+    const hasMassiveCatalog = Array.isArray(stores) && stores.some((s) => (s?.products?.length || 0) > 150);
+
+    const writeLightweightLocalStorage = () => {
+      const currentUserId = auth.currentUser?.uid;
+      const activeId = localStorage.getItem(ACTIVE_STORE_KEY);
+      const lightweightStores = stores
+        .filter((s, idx) => s.ownerId === currentUserId || s.id === activeId || idx < 6)
+        .map((s) => {
+          const stripped = stripBulkyBase64FromStoreForQuota(s);
+          if (Array.isArray(stripped.products) && stripped.products.length > 50) {
+            return {
+              ...stripped,
+              products: stripped.products.slice(0, 50),
+            };
+          }
+          return stripped;
+        });
+      const serializedLightweight = JSON.stringify(
+        lightweightStores.length > 0 ? lightweightStores : [INITIAL_AURORA_STORE]
+      );
+      localStorage.setItem(STORES_STORAGE_KEY, serializedLightweight);
+      lastRawStoresStorageSnapshot = serializedLightweight;
+    };
+
     try {
-      const serialized = JSON.stringify(stores);
-      localStorage.setItem(STORES_STORAGE_KEY, serialized);
-      lastRawStoresStorageSnapshot = serialized;
+      if (hasMassiveCatalog) {
+        // Skip guaranteed-failing 5MB localStorage serialization for >150 item catalogs;
+        // full catalog is preserved in memoryStoresCache, IndexedDB, and server/cloud.
+        writeLightweightLocalStorage();
+      } else {
+        const serialized = JSON.stringify(stores);
+        localStorage.setItem(STORES_STORAGE_KEY, serialized);
+        lastRawStoresStorageSnapshot = serialized;
+      }
     } catch (e) {
       console.warn('LocalStorage quota reached on saveAllStores, stripping bulky Base64 assets for localStorage cache:', e);
       try {
-        const currentUserId = auth.currentUser?.uid;
-        const activeId = localStorage.getItem(ACTIVE_STORE_KEY);
-        // Create lightweight versions for localStorage by keeping only first 50 items if store has massive catalog
-        const lightweightStores = stores
-          .filter((s, idx) => s.ownerId === currentUserId || s.id === activeId || idx < 6)
-          .map((s) => {
-            const stripped = stripBulkyBase64FromStoreForQuota(s);
-            if (Array.isArray(stripped.products) && stripped.products.length > 50) {
-              return {
-                ...stripped,
-                products: stripped.products.slice(0, 50),
-              };
-            }
-            return stripped;
-          });
-        const serializedLightweight = JSON.stringify(
-          lightweightStores.length > 0 ? lightweightStores : [INITIAL_AURORA_STORE]
-        );
-        localStorage.setItem(STORES_STORAGE_KEY, serializedLightweight);
-        lastRawStoresStorageSnapshot = serializedLightweight;
+        writeLightweightLocalStorage();
       } catch (retryErr) {
         console.warn('Could not persist stores to localStorage after Base64 stripping (in-memory, IndexedDB & local server storage remain intact):', retryErr);
       }
     }
 
-    // Always asynchronously back up the full product catalog of stores to IndexedDB
+    // Asynchronously back up full product catalogs to IndexedDB only when the products array reference changed
     if (typeof window !== 'undefined' && Array.isArray(stores)) {
       stores.forEach((s) => {
         if (s && s.id && Array.isArray(s.products) && s.products.length > 0) {
-          LargeCatalogStorage.saveStoreProducts(s.id, s.products).catch(() => {});
+          if (lastPersistedProductsRef.get(s.id) !== s.products) {
+            lastPersistedProductsRef.set(s.id, s.products);
+            LargeCatalogStorage.saveStoreProducts(s.id, s.products).catch(() => {});
+          }
         }
       });
     }
@@ -937,18 +953,21 @@ export class StoreManager {
         if (snapshot.exists()) {
           const raw = snapshot.data();
           
-          // 4. Load products: The main document contains up to ~3000 products directly for instant 0ms FCP.
-          // We only fetch from subcollection if the main doc products array is completely empty,
-          // avoiding downloading thousands of individual Firestore documents and exhausting daily quotas.
+          // 4. Load products: Main document holds up to ~750KB directly for fast FCP.
+          // If the store overflowed into the /products subcollection (e.g. 5,000+ items) or main doc is empty,
+          // hydrate the complete catalog from /products so shoppers on new devices never see a truncated catalog.
           let productsList: Product[] = Array.isArray(raw.products) ? raw.products : [];
-          if (productsList.length === 0) {
+          const hasOverflowProducts =
+            raw.hasSubcollectionProducts === true ||
+            (typeof raw.totalProductsCount === 'number' && raw.totalProductsCount > productsList.length);
+          if (productsList.length === 0 || hasOverflowProducts) {
             try {
               const productsSubCol = collection(db, 'stores', storeIdToFetch, 'products');
               const productsSnap = await getDocs(productsSubCol);
               if (!productsSnap.empty) {
                 const subColProducts: Product[] = [];
                 productsSnap.forEach((pDoc) => subColProducts.push(pDoc.data() as Product));
-                if (subColProducts.length > 0) {
+                if (subColProducts.length > productsList.length) {
                   productsList = subColProducts;
                 }
               }
@@ -1109,22 +1128,20 @@ export class StoreManager {
       const bankDetails = store.settings.bankDetails ?? null;
       const { orders: _orders, products = [], ...publicStoreData } = store;
 
-      // Clean products deeply to eliminate any undefined fields that cause Firestore setDoc() to throw
-      const cleanProducts = (products || []).map((p) => JSON.parse(JSON.stringify(p)));
+      // Clean products in a single JSON pass (avoids 5,000 individual JSON.parse/stringify calls)
+      const cleanJson = JSON.stringify(products || []);
+      const cleanProducts: Product[] = JSON.parse(cleanJson);
 
       // Firestore has a strict 1MB document limit.
-      // We check the serialized size: if the catalog fits within ~800KB, store all products in the main doc.
-      // If the catalog exceeds 800KB, slice what fits safely in the main doc, flag hasSubcollectionProducts,
-      // and persist the rest into the /products subcollection & server /data/stores.json & IndexedDB.
+      // Use proportional O(N) byte-budget sizing when catalog exceeds 750KB instead of repeated full-array JSON.stringify loops.
       let mainDocProducts: Product[] = cleanProducts;
       let hasSubcollectionProducts = false;
-      const cleanJsonLength = JSON.stringify(cleanProducts).length;
-      if (cleanJsonLength > 800000) {
+      if (cleanJson.length > 750000 && cleanProducts.length > 0) {
         hasSubcollectionProducts = true;
-        // Binary search or slice down to what safely fits under 750KB
-        let fitLimit = cleanProducts.length;
-        while (fitLimit > 250 && JSON.stringify(cleanProducts.slice(0, fitLimit)).length > 750000) {
-          fitLimit = Math.floor(fitLimit * 0.8);
+        const avgBytesPerItem = Math.max(120, Math.ceil(cleanJson.length / cleanProducts.length));
+        let fitLimit = Math.max(100, Math.min(cleanProducts.length, Math.floor(700000 / avgBytesPerItem)));
+        while (fitLimit > 100 && JSON.stringify(cleanProducts.slice(0, fitLimit)).length > 750000) {
+          fitLimit = Math.floor(fitLimit * 0.85);
         }
         mainDocProducts = cleanProducts.slice(0, fitLimit);
       }
@@ -1188,33 +1205,37 @@ export class StoreManager {
       await setDoc(privateNotificationsRef, cleanNotificationsPayload, { merge: true });
 
       // 3. Sync products to subcollection /stores/{id}/products/{productId} (S10)
-      try {
-        const productsSubCol = collection(db, 'stores', store.id, 'products');
-        const existingProductsSnap = await getDocs(productsSubCol);
-        const currentProdIds = new Set((products || []).map((p) => p.id));
-        const deletePromises: Promise<void>[] = [];
-        existingProductsSnap.forEach((pDoc) => {
-          if (!currentProdIds.has(pDoc.id)) {
-            deletePromises.push(deleteDoc(pDoc.ref));
-          }
-        });
-        await Promise.all(deletePromises);
-
-        if (Array.isArray(cleanProducts) && cleanProducts.length > 0) {
-          // Use Firestore writeBatch for high-throughput batch writes (up to 400 operations per batch)
-          const batchSize = 400;
-          for (let i = 0; i < cleanProducts.length; i += batchSize) {
-            const batchChunk = cleanProducts.slice(i, i + batchSize);
-            const batch = writeBatch(db);
-            for (const prod of batchChunk) {
-              const prodRef = doc(db, 'stores', store.id, 'products', prod.id);
-              batch.set(prodRef, prod, { merge: true });
+      // Skip rewriting 5,000+ product documents if the products array reference has not changed since the last cloud sync
+      if (lastSyncedFirestoreProductsRef.get(store.id) !== products) {
+        try {
+          const productsSubCol = collection(db, 'stores', store.id, 'products');
+          const existingProductsSnap = await getDocs(productsSubCol);
+          const currentProdIds = new Set((products || []).map((p) => p.id));
+          const deletePromises: Promise<void>[] = [];
+          existingProductsSnap.forEach((pDoc) => {
+            if (!currentProdIds.has(pDoc.id)) {
+              deletePromises.push(deleteDoc(pDoc.ref));
             }
-            await batch.commit();
+          });
+          await Promise.all(deletePromises);
+
+          if (Array.isArray(cleanProducts) && cleanProducts.length > 0) {
+            // Use Firestore writeBatch for high-throughput batch writes (up to 400 operations per batch)
+            const batchSize = 400;
+            for (let i = 0; i < cleanProducts.length; i += batchSize) {
+              const batchChunk = cleanProducts.slice(i, i + batchSize);
+              const batch = writeBatch(db);
+              for (const prod of batchChunk) {
+                const prodRef = doc(db, 'stores', store.id, 'products', prod.id);
+                batch.set(prodRef, prod, { merge: true });
+              }
+              await batch.commit();
+            }
           }
+          lastSyncedFirestoreProductsRef.set(store.id, products);
+        } catch (prodErr) {
+          console.warn('Subcollection products sync notice:', prodErr);
         }
-      } catch (prodErr) {
-        console.warn('Subcollection products sync notice:', prodErr);
       }
 
       // 4. Register slug in /slugs/{slug} (S6)
@@ -1275,17 +1296,20 @@ export class StoreManager {
           const raw = d.data() as StoreInstance;
           const orders = await this.fetchStoreOrdersFromFirestore(raw.id);
 
-          // Fetch products: The main document contains products directly for instant response.
-          // Only fetch subcollection if main doc has no products to avoid quota exhaustion.
+          // Fetch products: Load /products subcollection whenever main doc is empty OR flagged with overflow products
           let productsList: Product[] = Array.isArray(raw.products) ? raw.products : [];
-          if (productsList.length === 0) {
+          const hasOverflowProducts =
+            (raw as any).hasSubcollectionProducts === true ||
+            (typeof (raw as any).totalProductsCount === 'number' &&
+              (raw as any).totalProductsCount > productsList.length);
+          if (productsList.length === 0 || hasOverflowProducts) {
             try {
               const productsSubCol = collection(db, 'stores', raw.id, 'products');
               const productsSnap = await getDocs(productsSubCol);
               if (!productsSnap.empty) {
                 const subColProducts: Product[] = [];
                 productsSnap.forEach((pDoc) => subColProducts.push(pDoc.data() as Product));
-                if (subColProducts.length > 0) {
+                if (subColProducts.length > productsList.length) {
                   productsList = subColProducts;
                 }
               }
@@ -1520,23 +1544,39 @@ export class StoreManager {
         // Net new order: prepend and decrement inventory stock once
         store.orders = [order, ...(store.orders || [])].slice(0, 150);
 
-        // Decrement stockQuantity if tracked on ordered products
-        if (Array.isArray(store.products) && Array.isArray(order.items)) {
-          store.products = store.products.map((prod) => {
-            const orderedQty = order.items
-              .filter((item) => item.productId === prod.id)
-              .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
-            if (orderedQty > 0 && typeof prod.stockQuantity === 'number') {
-              stockChanged = true;
-              const remaining = Math.max(0, Math.round((prod.stockQuantity - orderedQty) * 1000) / 1000);
-              return {
-                ...prod,
-                stockQuantity: remaining,
-                inStock: remaining > 0 ? prod.inStock : false,
-              };
+        // O(I + P) stock decrement via Map — only clones products array if stock actually changed
+        if (Array.isArray(store.products) && Array.isArray(order.items) && order.items.length > 0) {
+          const orderedQtyById = new Map<string, number>();
+          for (const item of order.items) {
+            if (!item?.productId) continue;
+            orderedQtyById.set(
+              item.productId,
+              (orderedQtyById.get(item.productId) || 0) + (Number(item.quantity) || 0)
+            );
+          }
+
+          if (orderedQtyById.size > 0) {
+            let nextProducts: Product[] | null = null;
+            for (let i = 0; i < store.products.length; i++) {
+              const prod = store.products[i];
+              const orderedQty = orderedQtyById.get(prod.id);
+              if (orderedQty && orderedQty > 0 && typeof prod.stockQuantity === 'number') {
+                if (!nextProducts) {
+                  nextProducts = store.products.slice();
+                }
+                stockChanged = true;
+                const remaining = Math.max(0, Math.round((prod.stockQuantity - orderedQty) * 1000) / 1000);
+                nextProducts[i] = {
+                  ...prod,
+                  stockQuantity: remaining,
+                  inStock: remaining > 0 ? prod.inStock : false,
+                };
+              }
             }
-            return prod;
-          });
+            if (nextProducts) {
+              store.products = nextProducts;
+            }
+          }
         }
       }
 
@@ -1551,7 +1591,9 @@ export class StoreManager {
       }
 
       if (store.id === localStorage.getItem(ACTIVE_STORE_KEY)) {
-        StoreStorage.saveProducts(store.products || []);
+        if (stockChanged) {
+          StoreStorage.saveProducts(store.products || []);
+        }
         StoreStorage.saveOrders(store.orders || []);
       }
 
@@ -2067,14 +2109,19 @@ export class StoreManager {
         };
       }
 
-      // Verify each item, check stock, and calculate true subtotal
+      // Verify each item, check stock, and calculate true subtotal using O(1) product lookup
       let subtotal = 0;
       const verifiedItems: OrderItem[] = [];
+      const productById = new Map<string, Product>();
+      for (let i = 0; i < storeProducts.length; i++) {
+        const p = storeProducts[i];
+        if (p && p.id) productById.set(p.id, p);
+      }
 
       for (const item of params.items) {
         const rawQty = Number(item.qty);
         const qty = Number.isFinite(rawQty) && rawQty > 0 ? Math.round(rawQty * 1000) / 1000 : 1;
-        const prod = storeProducts.find((p) => p.id === item.productId);
+        const prod = productById.get(item.productId);
 
         if (prod) {
           if (prod.inStock === false) {
@@ -2155,16 +2202,17 @@ export class StoreManager {
         ? storeSettings.standardShippingRate
         : 25;
 
+      const discountedSubtotal = Math.max(0, subtotal - discountAmount);
       if (
         !isPickup &&
         typeof storeSettings.freeShippingThreshold === 'number' &&
         storeSettings.freeShippingThreshold > 0 &&
-        subtotal >= storeSettings.freeShippingThreshold
+        discountedSubtotal >= storeSettings.freeShippingThreshold
       ) {
         shippingFee = 0;
       }
 
-      const grandTotal = Math.max(0, subtotal - discountAmount + shippingFee);
+      const grandTotal = Math.max(0, discountedSubtotal + shippingFee);
       const itemsSummary = verifiedItems
         .map((i) => {
           const uLabel = getProductUnitLabel(i.unit);
