@@ -104,6 +104,8 @@ export default function App() {
   });
   // Tracks the store the UI is currently bound to, so background sync events can't swap in another store.
   const activeStoreIdRef = useRef<string>(activeStore.id);
+  // Monotonic sequence number incremented on every store switch or URL resolution to cancel stale async results.
+  const storeSelectionSeqRef = useRef<number>(0);
   useEffect(() => {
     activeStoreIdRef.current = activeStore.id;
   }, [activeStore.id]);
@@ -113,6 +115,9 @@ export default function App() {
 
   // Storefront Cloud Resolution States (Prevents flash of default demo store)
   const initialRoute = useMemo(() => parseStoreRouteFromLocation(), []);
+  const hasInitialExplicitStoreRoute = Boolean(
+    initialRoute.storeSlug || initialRoute.customDomainHostname
+  );
   const [isResolvingStore, setIsResolvingStore] = useState<boolean>(() => {
     if (initialRoute.storeSlug) {
       const cached =
@@ -126,6 +131,10 @@ export default function App() {
     }
     return false;
   });
+  const isResolvingStoreRef = useRef<boolean>(isResolvingStore);
+  useEffect(() => {
+    isResolvingStoreRef.current = isResolvingStore;
+  }, [isResolvingStore]);
   const [storeNotFound, setStoreNotFound] = useState(false);
   const [activeDriverOrderId, setActiveDriverOrderId] = useState<string | null>(() => initialRoute.driverOrderId);
 
@@ -165,8 +174,15 @@ export default function App() {
       return;
     }
 
-    if (activeStore && activeStore.settings) {
+    const bootStoreId = activeStore.id;
+    const bootSeq = storeSelectionSeqRef.current;
+    // When an explicit storefront URL (`?store=<slug>`) wasn't cached yet, `activeStore` is only a
+    // temporary placeholder while `isResolvingStore === true` — never hydrate StoreStorage or IndexedDB for it.
+    const isPlaceholderForUnresolvedRoute = hasInitialExplicitStoreRoute && isResolvingStoreRef.current;
+
+    if (!isPlaceholderForUnresolvedRoute && activeStore && activeStore.settings) {
       StoreStorage.hydrateStore({
+        storeId: activeStore.id,
         settings: activeStore.settings,
         products: activeStore.products || [],
         orders: activeStore.orders || [],
@@ -180,10 +196,14 @@ export default function App() {
       .then(async (serverData) => {
         if (serverData?.stores && serverData.stores.length > 0) {
           setAllStores(StoreManager.getAllStores());
+          // Never hijack an explicit URL-targeted storefront or an already-switched store
+          if (isResolvingStoreRef.current || storeSelectionSeqRef.current !== bootSeq) return;
+          const liveRoute = parseStoreRouteFromLocation();
+          const hasPinnedRoute = Boolean(liveRoute.storeSlug || liveRoute.customDomainHostname);
           const currentBoundId = activeStoreIdRef.current;
           const matchingStore =
             serverData.stores.find((s) => s.id === currentBoundId) ||
-            (currentBoundId === 'store_aurora_01'
+            (!hasPinnedRoute && currentBoundId === 'store_aurora_01'
               ? serverData.stores.find((s) => s.id !== 'store_aurora_01') || serverData.stores[0]
               : null);
           if (matchingStore) {
@@ -195,6 +215,10 @@ export default function App() {
               }
             } catch {}
 
+            // Re-verify after async IndexedDB read that the user didn't navigate/switch stores
+            if (isResolvingStoreRef.current || storeSelectionSeqRef.current !== bootSeq) return;
+            if (activeStoreIdRef.current !== currentBoundId) return;
+
             const mergedStore = { ...matchingStore, products: finalProds };
             activeStoreIdRef.current = matchingStore.id;
             setActiveStore(mergedStore);
@@ -203,6 +227,8 @@ export default function App() {
             setOrders(mergedStore.orders || []);
             setPolicies(mergedStore.policies || []);
             StoreStorage.hydrateStore({
+              storeId: mergedStore.id,
+              replaceOrders: currentBoundId !== matchingStore.id,
               settings: mergedStore.settings,
               products: finalProds,
               orders: mergedStore.orders || [],
@@ -213,19 +239,36 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Asynchronously check LargeCatalogStorage (IndexedDB) for active store products immediately on boot/refresh
-    if (activeStore && activeStore.id) {
-      LargeCatalogStorage.getStoreProducts(activeStore.id)
+    // Asynchronously check LargeCatalogStorage (IndexedDB) for the bound store's products on boot/refresh
+    if (!isPlaceholderForUnresolvedRoute && bootStoreId) {
+      LargeCatalogStorage.getStoreProducts(bootStoreId)
         .then((idbProds) => {
+          // Strict guard: only apply if the UI is STILL bound to bootStoreId and no newer selection occurred
+          if (
+            isResolvingStoreRef.current ||
+            storeSelectionSeqRef.current !== bootSeq ||
+            activeStoreIdRef.current !== bootStoreId
+          ) {
+            return;
+          }
           if (Array.isArray(idbProds) && idbProds.length > 0) {
+            let didUpgrade = false;
             setProducts((curr) => {
+              if (activeStoreIdRef.current !== bootStoreId) return curr;
               if (idbProds.length > curr.length) {
-                setActiveStore((prev) => ({ ...prev, products: idbProds }));
-                StoreStorage.saveProducts(idbProds);
+                didUpgrade = true;
                 return idbProds;
               }
               return curr;
             });
+            setActiveStore((prev) =>
+              prev.id === bootStoreId && idbProds.length > (prev.products?.length || 0)
+                ? { ...prev, products: idbProds }
+                : prev
+            );
+            if (didUpgrade || idbProds.length > (activeStore.products?.length || 0)) {
+              StoreStorage.saveProducts(idbProds, bootStoreId);
+            }
           }
         })
         .catch(() => {});
@@ -234,8 +277,13 @@ export default function App() {
 
   // Listen to local storage & cross-tab sync events
   useEffect(() => {
-    const handleDbSync = () => {
+    const handleDbSync = (evt?: Event) => {
+      if (isResolvingStoreRef.current) return;
+      const eventStoreId =
+        (evt as CustomEvent<{ storeId?: string }> | undefined)?.detail?.storeId ||
+        StoreStorage.getActiveStoreId();
       // Ignore storage snapshots that belong to a different store (prevents demo/other store flash)
+      if (eventStoreId && eventStoreId !== activeStoreIdRef.current) return;
       const bound = StoreManager.getStoreById(activeStoreIdRef.current);
       if (bound && StoreManager.getActiveStore().id !== bound.id) return;
       if (bound) {
@@ -243,7 +291,7 @@ export default function App() {
         setProducts(bound.products || []);
         setOrders(bound.orders || []);
         setPolicies(bound.policies || []);
-      } else {
+      } else if (StoreStorage.getActiveStoreId() === activeStoreIdRef.current) {
         setSettings(StoreStorage.getSettings());
         setProducts(StoreStorage.getProducts());
         setOrders(StoreStorage.getOrders());
@@ -265,8 +313,9 @@ export default function App() {
     const handleStoresChange = () => {
       const stores = StoreManager.getAllStores();
       setAllStores(stores);
-      // Stay on the store the UI is bound to (handleSelectStore updates the ref on explicit switches)
-      const curr = StoreManager.getStoreById(activeStoreIdRef.current) || StoreManager.getActiveStore();
+      if (isResolvingStoreRef.current) return;
+      // Stay strictly on the store the UI is bound to (never fall back to StoreManager.getActiveStore())
+      const curr = StoreManager.getStoreById(activeStoreIdRef.current);
       if (curr) {
         setActiveStore(curr);
         setSettings(curr.settings || StoreStorage.getSettings());
@@ -336,15 +385,31 @@ export default function App() {
         // Claim any onboarding guest stores created before login
         StoreManager.claimGuestStores(fbUser.uid);
 
-        // Fetch any cloud stores created by this merchant
-        StoreManager.fetchUserStoresFromFirestore(fbUser.uid).then((stores) => {
-          if (stores.length > 0) {
-            const currentActive = StoreManager.getActiveStore();
-            if (currentActive.ownerId !== fbUser.uid || currentActive.id === 'store_aurora_01') {
-              handleSelectStore(stores[0].id);
+        // Fetch any cloud stores created by this merchant WITHOUT hijacking an explicit `?store=` / `/s/` / custom-domain storefront
+        const routeAtAuth = parseStoreRouteFromLocation();
+        const hasPinnedStorefrontAtAuth = Boolean(
+          routeAtAuth.storeSlug || routeAtAuth.customDomainHostname
+        );
+        StoreManager.fetchUserStoresFromFirestore(fbUser.uid, {
+          preserveActiveStore: hasPinnedStorefrontAtAuth,
+          skipLargeSubcollectionHydration: hasPinnedStorefrontAtAuth,
+        })
+          .then((stores) => {
+            setAllStores(StoreManager.getAllStores());
+            // Re-check live URL in case navigation occurred while Firestore fetch was in flight
+            const liveRoute = parseStoreRouteFromLocation();
+            if (liveRoute.storeSlug || liveRoute.customDomainHostname || isResolvingStoreRef.current) {
+              return;
             }
-          }
-        }).catch(console.warn);
+            if (stores.length > 0) {
+              const currentActive =
+                StoreManager.getStoreById(activeStoreIdRef.current) || StoreManager.getActiveStore();
+              if (currentActive.ownerId !== fbUser.uid || currentActive.id === 'store_aurora_01') {
+                handleSelectStore(stores[0].id);
+              }
+            }
+          })
+          .catch(console.warn);
       }
     });
 
@@ -362,7 +427,7 @@ export default function App() {
 
   // Real-time Orders Subscription for Store Owners
   useEffect(() => {
-    if (!activeStore.id || activeStore.id === 'store_aurora_01') return;
+    if (isResolvingStore || !activeStore.id || activeStore.id === 'store_aurora_01') return;
 
     // ONLY subscribe and alert if a real merchant is logged in on this device and NOT in shopper preview!
     if (!currentUser || !fbAuthUid || isShopperPreviewOnly) return;
@@ -374,17 +439,20 @@ export default function App() {
     );
     if (!isOwner) return;
 
+    const subscribedStoreId = activeStore.id;
+    let cancelled = false;
     const unsubscribeOrders = StoreManager.subscribeToStoreOrders(
-      activeStore.id,
+      subscribedStoreId,
       (liveOrders, _newCount, newOrders) => {
+        if (cancelled || activeStoreIdRef.current !== subscribedStoreId) return;
         if (Array.isArray(liveOrders) && liveOrders.length > 0) {
           // Update StoreManager cache before StoreStorage so handleDbSync never overwrites live orders with stale cache
-          StoreManager.syncCachedOrders(activeStore.id, liveOrders);
+          StoreManager.syncCachedOrders(subscribedStoreId, liveOrders);
           setActiveStore((prev) =>
-            prev.id === activeStore.id ? { ...prev, orders: liveOrders } : prev
+            prev.id === subscribedStoreId ? { ...prev, orders: liveOrders } : prev
           );
           setOrders(liveOrders);
-          StoreStorage.saveOrders(liveOrders);
+          StoreStorage.saveOrders(liveOrders, subscribedStoreId);
         }
         // Merchant-device alerts (toast/chime/desktop) for orders that arrived after the listener started
         (newOrders || []).forEach((o) => NotificationHub.alertMerchantLocally(o, settingsRef.current));
@@ -392,9 +460,10 @@ export default function App() {
     );
 
     return () => {
+      cancelled = true;
       if (unsubscribeOrders) unsubscribeOrders();
     };
-  }, [currentUser, fbAuthUid, isStoreOwner, isShopperPreviewOnly, activeStore.id, activeStore.ownerId]);
+  }, [currentUser, fbAuthUid, isStoreOwner, isShopperPreviewOnly, isResolvingStore, activeStore.id, activeStore.ownerId]);
 
   // Inject custom typography and brand colors whenever settings.brandTheme changes
   useEffect(() => {
@@ -443,7 +512,7 @@ export default function App() {
     if (viewMode === 'landing') {
       injectPlatformSEO();
       syncDynamicPwaManifest({ mode: 'landing' });
-    } else if (viewMode === 'storefront' && activeStore && settings) {
+    } else if (viewMode === 'storefront' && !isResolvingStore && activeStore && settings) {
       injectStoreSEO(
         { ...activeStore, settings, products },
         { activeProduct: selectedProduct }
@@ -463,7 +532,7 @@ export default function App() {
         themeColor: '#0B253F',
       });
     }
-  }, [viewMode, activeStore, settings, products, selectedProduct]);
+  }, [viewMode, isResolvingStore, activeStore, settings, products, selectedProduct]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isTrackerOpen, setIsTrackerOpen] = useState(() => Boolean(initialRoute.trackOrderId));
@@ -637,33 +706,99 @@ export default function App() {
     isMobileSearchExpanded,
   ]);
 
-  const handleSelectStore = (storeId: string) => {
+  const handleSelectStore = (
+    storeId: string,
+    options?: { preserveFilters?: boolean; syncUrl?: boolean; requestSeq?: number }
+  ) => {
     const store = StoreManager.getStoreById(storeId);
-    if (store) activeStoreIdRef.current = store.id;
+    const selectionSeq = options?.requestSeq ?? ++storeSelectionSeqRef.current;
+    const previousStoreId = activeStoreIdRef.current;
+    if (store) {
+      activeStoreIdRef.current = store.id;
+    }
     StoreManager.setActiveStoreId(storeId);
     if (store) {
-      const currentOrders = StoreStorage.getOrders();
-      const resolvedOrders = store.orders?.length ? store.orders : currentOrders;
+      const isSwitchingStore = previousStoreId !== store.id;
+      const canReuseStorageOrders =
+        !isSwitchingStore && StoreStorage.getActiveStoreId() === store.id;
+      const resolvedOrders = store.orders?.length
+        ? store.orders
+        : canReuseStorageOrders
+          ? StoreStorage.getOrders()
+          : [];
+      const initialProducts = store.products || [];
+
       setActiveStore({
         ...store,
         orders: resolvedOrders,
       });
       setSettings(store.settings);
-      setProducts(store.products || []);
+      setProducts(initialProducts);
       setOrders(resolvedOrders);
       setPolicies(store.policies || []);
+      if (isSwitchingStore && !options?.preserveFilters) {
+        setActiveCategory('all');
+        setSearchQuery('');
+      }
       StoreStorage.hydrateStore({
+        storeId: store.id,
+        replaceOrders: isSwitchingStore,
         settings: store.settings,
-        products: store.products || [],
+        products: initialProducts,
         orders: resolvedOrders,
         policies: store.policies || [],
       });
+
+      if (options?.syncUrl && typeof window !== 'undefined' && store.slug) {
+        try {
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('store')) {
+            url.searchParams.set('store', store.slug);
+            url.searchParams.delete('product');
+            window.history.replaceState({}, '', url.toString());
+          }
+        } catch {}
+      }
+
+      // If this store's catalog was truncated in localStorage (e.g. >150 items stored as 50-item slice),
+      // hydrate the full store-scoped catalog from IndexedDB immediately with strict sequence & storeId guards.
+      if (initialProducts.length <= 50) {
+        const targetStoreId = store.id;
+        LargeCatalogStorage.getStoreProducts(targetStoreId)
+          .then((idbProds) => {
+            if (
+              storeSelectionSeqRef.current !== selectionSeq ||
+              activeStoreIdRef.current !== targetStoreId
+            ) {
+              return;
+            }
+            if (Array.isArray(idbProds) && idbProds.length > initialProducts.length) {
+              setProducts((curr) =>
+                activeStoreIdRef.current === targetStoreId && idbProds.length > curr.length
+                  ? idbProds
+                  : curr
+              );
+              setActiveStore((prev) =>
+                prev.id === targetStoreId && idbProds.length > (prev.products?.length || 0)
+                  ? { ...prev, products: idbProds }
+                  : prev
+              );
+              StoreStorage.saveProducts(idbProds, targetStoreId);
+            }
+          })
+          .catch(() => {});
+      }
     }
   };
 
   // Handle URL parameters: ?store=<slug_or_id>&product=<product_id> or /s/<slug> or ?track=<order_id>
   useEffect(() => {
+    let isDisposed = false;
+
     const resolveStoreFromUrl = async () => {
+      const requestSeq = ++storeSelectionSeqRef.current;
+      const isStale = () => isDisposed || storeSelectionSeqRef.current !== requestSeq;
+
       try {
         const route = parseStoreRouteFromLocation();
         const {
@@ -810,6 +945,7 @@ export default function App() {
           const domainMatch =
             StoreManager.getStoreByCustomDomain(customDomainHostname) ||
             (await StoreManager.fetchStoreByCustomDomainFromFirestore(customDomainHostname));
+          if (isStale()) return;
           if (domainMatch) {
             targetSlugOrId = domainMatch.slug || domainMatch.id;
           }
@@ -834,41 +970,83 @@ export default function App() {
           StoreManager.getStoreBySlug(targetSlugOrId) || StoreManager.getStoreById(targetSlugOrId);
 
         if (localMatch) {
-          handleSelectStore(localMatch.id);
+          isResolvingStoreRef.current = false;
+          setIsResolvingStore(false);
+          setStoreNotFound(false);
+          handleSelectStore(localMatch.id, { requestSeq });
           setViewMode('storefront');
           if (productId) {
             const p = (localMatch.products || []).find((item) => item.id === productId);
             if (p) setSelectedProduct(p);
           }
-          // Refresh catalog from Cloud Firestore in background so returning shoppers get latest prices/products
+          // Refresh catalog from Cloud Firestore in background so returning shoppers get latest prices/products.
+          // Strictly guarded by `isStale()` so slow responses from a previous tenant NEVER overwrite a newer store.
           StoreManager.fetchStoreFromFirestore(targetSlugOrId)
             .then((freshStore) => {
-              if (freshStore) {
-                const localProds = localMatch.products || [];
+              if (isStale() || !freshStore) return;
+              const switchedToAuthoritativeStore = freshStore.id !== localMatch.id;
+
+              if (switchedToAuthoritativeStore) {
+                // Cloud `/slugs/{slug}` resolved to a different authoritative store ID than the stale local entry:
+                // replace cleanly without mixing products or orders from the wrong local store.
+                const nextProds = freshStore.products || [];
+                const nextOrders = freshStore.orders || [];
+                activeStoreIdRef.current = freshStore.id;
+                StoreManager.setActiveStoreId(freshStore.id);
+                setActiveStore({ ...freshStore, products: nextProds, orders: nextOrders });
+                setSettings(freshStore.settings);
+                setProducts(nextProds);
+                setOrders(nextOrders);
+                setPolicies(freshStore.policies || []);
+                setActiveCategory('all');
+                setSearchQuery('');
+                StoreStorage.hydrateStore({
+                  storeId: freshStore.id,
+                  replaceOrders: true,
+                  settings: freshStore.settings,
+                  products: nextProds,
+                  orders: nextOrders,
+                  policies: freshStore.policies || [],
+                });
+              } else {
+                if (activeStoreIdRef.current !== freshStore.id) return;
+                const latestLocal = StoreManager.getStoreById(freshStore.id) || localMatch;
+                const localProds = latestLocal.products || [];
                 const freshProds = freshStore.products || [];
-                // CRITICAL SAFEGUARD: Do not replace a large local/disk catalog with a smaller slice
+                // CRITICAL SAFEGUARD: Do not replace a large local/disk catalog with a smaller slice for the SAME store
                 let resolvedProds = freshProds.length >= localProds.length && freshProds.length > 0 ? freshProds : localProds;
                 if (freshProds.length < localProds.length && localProds.length > 0) {
                   resolvedProds = localProds;
-                  if (auth.currentUser && (localMatch.ownerId === auth.currentUser.uid || localMatch.ownerId === 'guest')) {
-                    StoreManager.syncStoreToFirestore({ ...localMatch, products: localProds }).catch(console.warn);
+                  if (auth.currentUser && (latestLocal.ownerId === auth.currentUser.uid || latestLocal.ownerId === 'guest')) {
+                    StoreManager.syncStoreToFirestore({ ...latestLocal, products: localProds }).catch(console.warn);
                   }
                 }
-                setActiveStore((prev) => ({
-                  ...freshStore,
-                  products: resolvedProds,
-                  orders: prev.orders?.length ? prev.orders : freshStore.orders || [],
-                }));
+                setActiveStore((prev) => {
+                  if (prev.id !== freshStore.id) return prev;
+                  return {
+                    ...freshStore,
+                    products: resolvedProds,
+                    orders: prev.orders?.length ? prev.orders : freshStore.orders || [],
+                  };
+                });
                 setSettings(freshStore.settings);
                 setProducts(resolvedProds);
                 setPolicies(freshStore.policies || []);
                 if (freshStore.orders && freshStore.orders.length > 0) {
                   setOrders(freshStore.orders);
                 }
-                if (productId) {
-                  const freshP = (freshStore.products || []).find((item) => item.id === productId);
-                  if (freshP) setSelectedProduct(freshP);
-                }
+                StoreStorage.hydrateStore({
+                  storeId: freshStore.id,
+                  settings: freshStore.settings,
+                  products: resolvedProds,
+                  orders: freshStore.orders || [],
+                  policies: freshStore.policies || [],
+                });
+              }
+
+              if (productId) {
+                const freshP = (freshStore.products || []).find((item) => item.id === productId);
+                if (freshP) setSelectedProduct(freshP);
               }
             })
             .catch(() => {});
@@ -876,13 +1054,16 @@ export default function App() {
         }
 
         // 2. First visit on this device -> Fetch from Cloud Firestore with skeleton loader
+        isResolvingStoreRef.current = true;
         setIsResolvingStore(true);
         setStoreNotFound(false);
         const cloudStore = await StoreManager.fetchStoreFromFirestore(targetSlugOrId);
+        if (isStale()) return;
+        isResolvingStoreRef.current = false;
         setIsResolvingStore(false);
 
         if (cloudStore) {
-          handleSelectStore(cloudStore.id);
+          handleSelectStore(cloudStore.id, { requestSeq });
           setViewMode('storefront');
           if (productId) {
             const p = (cloudStore.products || []).find((item) => item.id === productId);
@@ -892,7 +1073,10 @@ export default function App() {
           setStoreNotFound(true);
         }
       } catch (e) {
-        setIsResolvingStore(false);
+        if (!isStale()) {
+          isResolvingStoreRef.current = false;
+          setIsResolvingStore(false);
+        }
         console.warn('URL routing notice:', e);
       }
     };
@@ -900,6 +1084,7 @@ export default function App() {
     resolveStoreFromUrl();
     window.addEventListener('popstate', resolveStoreFromUrl);
     return () => {
+      isDisposed = true;
       window.removeEventListener('popstate', resolveStoreFromUrl);
     };
   }, []);
@@ -1223,7 +1408,7 @@ export default function App() {
 
   // Admin DB Updaters
   const handleUpdateSettings = (newSettings: StoreSettings) => {
-    StoreStorage.saveSettings(newSettings);
+    StoreStorage.saveSettings(newSettings, activeStore.id);
     setSettings(newSettings);
     setActiveStore((prev) => {
       const updatedStore: StoreInstance = { ...prev, settings: newSettings };
@@ -1235,7 +1420,7 @@ export default function App() {
 
   const handleUpdateProducts = (newProducts: Product[]) => {
     const nextProducts: Product[] = Array.isArray(newProducts) ? newProducts.slice() : [];
-    StoreStorage.saveProducts(nextProducts);
+    StoreStorage.saveProducts(nextProducts, activeStore.id);
     setProducts(nextProducts);
     setActiveStore((prev) => {
       const updatedStore: StoreInstance = { ...prev, products: nextProducts };
@@ -1252,7 +1437,7 @@ export default function App() {
         StoreManager.updateOrderInStore(activeStore.id, updatedOrder);
       }
     });
-    StoreStorage.saveOrders(newOrders);
+    StoreStorage.saveOrders(newOrders, activeStore.id);
     setOrders(newOrders);
     setActiveStore((prev) => {
       const updatedStore: StoreInstance = { ...prev, orders: newOrders };
@@ -1263,7 +1448,7 @@ export default function App() {
   };
 
   const handleUpdatePolicies = (newPolicies: StorePolicy[]) => {
-    StoreStorage.savePolicies(newPolicies);
+    StoreStorage.savePolicies(newPolicies, activeStore.id);
     setPolicies(newPolicies);
     setActiveStore((prev) => {
       const updatedStore: StoreInstance = { ...prev, policies: newPolicies };
@@ -1684,7 +1869,7 @@ export default function App() {
         merchantStores={merchantStores}
         activeStoreId={activeStore.id}
         activeStoreSlug={activeStore.slug}
-        onSelectStore={handleSelectStore}
+        onSelectStore={(storeId) => handleSelectStore(storeId, { syncUrl: true })}
         onOpenAuth={() => {
           setAuthInitialMode('login');
           setIsAuthModalOpen(true);

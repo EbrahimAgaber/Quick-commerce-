@@ -7,7 +7,7 @@ import {
   DEFAULT_POLICIES 
 } from './storeStorage';
 import { db, auth, isFirebaseConfigured } from './firebase';
-import { generateCleanStoreSlug } from '../utils/urlRouter';
+import { generateCleanStoreSlug, parseStoreRouteFromLocation } from '../utils/urlRouter';
 import { apiUrl } from '../utils/apiUrl';
 import { normalizeArabicDigits, toWhatsAppNumber } from '../utils/digits';
 import { generateOrderId, getOrderDeliveryPin, generateDeliveryPin } from '../utils/whatsappInvoice';
@@ -38,6 +38,17 @@ export const RESERVED_SLUGS = RESERVED_SLUGS_SET;
 
 const STORES_STORAGE_KEY = 'storelink_all_stores';
 const ACTIVE_STORE_KEY = 'storelink_active_store_id';
+const SLUG_INDEX_STORAGE_KEY = 'storelink_slug_index';
+
+function hasExplicitStorefrontRoute(): boolean {
+  if (typeof window === 'undefined' || !window.location) return false;
+  try {
+    const route = parseStoreRouteFromLocation(window.location);
+    return Boolean(route.storeSlug || route.customDomainHostname);
+  } catch {
+    return false;
+  }
+}
 
 function isNodeTestEnvironment(): boolean {
   return Boolean(
@@ -70,6 +81,8 @@ export const INITIAL_AURORA_STORE: StoreInstance = {
 // In-memory cache and deduplication maps for high-concurrency performance
 let memoryStoresCache: StoreInstance[] | null = null;
 let lastRawStoresStorageSnapshot: string | null = null;
+let memorySlugIndex: Record<string, string> | null = null;
+let lastRawSlugIndexSnapshot: string | null = null;
 const inFlightStoreFetches = new Map<string, Promise<StoreInstance | null>>();
 const syncDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let localServerSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -312,9 +325,12 @@ export class StoreManager {
   static resetCorruptedStorage(): void {
     memoryStoresCache = null;
     lastRawStoresStorageSnapshot = null;
+    memorySlugIndex = null;
+    lastRawSlugIndexSnapshot = null;
     try {
       localStorage.removeItem(STORES_STORAGE_KEY);
       localStorage.removeItem(ACTIVE_STORE_KEY);
+      localStorage.removeItem(SLUG_INDEX_STORAGE_KEY);
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
@@ -517,9 +533,9 @@ export class StoreManager {
           const localStores = this.getAllStores();
           const mergedMap = new Map<string, StoreInstance>();
 
-          // Merge server stores with local stores, keeping whichever has more products
+          // Merge server stores with local stores strictly by store ID (never merge distinct stores sharing a slug)
           for (const srvStore of serverStores) {
-            const locMatch = localStores.find((l) => l.id === srvStore.id || l.slug === srvStore.slug);
+            const locMatch = localStores.find((l) => l.id === srvStore.id);
             const locProds = locMatch?.products || [];
             const srvProds = srvStore.products || [];
             // Preserve the catalog that has more products (prevents accidental truncation)
@@ -674,6 +690,8 @@ export class StoreManager {
             if (restored) {
               this.updateStore(restored, { immediateSync: true });
               StoreStorage.hydrateStore({
+                storeId: restored.id,
+                replaceOrders: mode === 'replace',
                 settings: restored.settings,
                 products: restored.products,
                 orders: restored.orders,
@@ -741,6 +759,8 @@ export class StoreManager {
 
     this.updateStore(restoredStore, { immediateSync: true });
     StoreStorage.hydrateStore({
+      storeId: restoredStore.id,
+      replaceOrders: mode === 'replace',
       settings: restoredStore.settings,
       products: restoredStore.products,
       orders: restoredStore.orders,
@@ -784,9 +804,54 @@ export class StoreManager {
     return all.find((s) => s.id === storeId) || null;
   }
 
+  private static getSlugIndex(): Record<string, string> {
+    try {
+      const raw = localStorage.getItem(SLUG_INDEX_STORAGE_KEY);
+      if (memorySlugIndex && raw !== null && raw === lastRawSlugIndexSnapshot) {
+        return memorySlugIndex;
+      }
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          memorySlugIndex = parsed as Record<string, string>;
+          lastRawSlugIndexSnapshot = raw;
+          return memorySlugIndex;
+        }
+      }
+    } catch {}
+    memorySlugIndex = {};
+    lastRawSlugIndexSnapshot = null;
+    return memorySlugIndex;
+  }
+
+  static recordSlugMapping(slug: string, storeId: string): void {
+    const cleanSlug = (slug || '').toLowerCase().trim();
+    const cleanId = (storeId || '').trim();
+    if (!cleanSlug || !cleanId) return;
+    const index = { ...this.getSlugIndex(), [cleanSlug]: cleanId };
+    memorySlugIndex = index;
+    try {
+      const serialized = JSON.stringify(index);
+      localStorage.setItem(SLUG_INDEX_STORAGE_KEY, serialized);
+      lastRawSlugIndexSnapshot = serialized;
+    } catch {}
+  }
+
+  static resolveMappedStoreIdBySlug(slug: string): string | null {
+    const cleanSlug = (slug || '').toLowerCase().trim();
+    if (!cleanSlug) return null;
+    const index = this.getSlugIndex();
+    return index[cleanSlug] || null;
+  }
+
   static getStoreBySlug(slug: string): StoreInstance | null {
     const cleanSlug = slug.toLowerCase().trim();
     const all = this.getAllStores();
+    const mappedId = this.resolveMappedStoreIdBySlug(cleanSlug);
+    if (mappedId) {
+      const mappedStore = all.find((s) => s.id === mappedId);
+      if (mappedStore) return mappedStore;
+    }
     return all.find((s) => s.slug.toLowerCase().trim() === cleanSlug) || null;
   }
 
@@ -938,8 +1003,12 @@ export class StoreManager {
         // 1. Check if slug document exists in /slugs/{slug} registry
         const slugDocRef = doc(db, 'slugs', cleanQuery.toLowerCase());
         const slugSnap = await getDoc(slugDocRef);
-        if (slugSnap.exists()) {
+        const resolvedFromSlugRegistry = slugSnap.exists() && Boolean(slugSnap.data()?.storeId);
+        if (resolvedFromSlugRegistry) {
           storeIdToFetch = slugSnap.data()?.storeId || null;
+          if (storeIdToFetch) {
+            this.recordSlugMapping(cleanQuery.toLowerCase(), storeIdToFetch);
+          }
         }
 
         // 2. Fallback to direct storeId
@@ -952,6 +1021,9 @@ export class StoreManager {
         const snapshot = await getDoc(docRef);
         if (snapshot.exists()) {
           const raw = snapshot.data();
+          if (resolvedFromSlugRegistry && raw.slug) {
+            this.recordSlugMapping(String(raw.slug), storeIdToFetch);
+          }
           
           // 4. Load products: Main document holds up to ~750KB directly for fast FCP.
           // If the store overflowed into the /products subcollection (e.g. 5,000+ items) or main doc is empty,
@@ -976,8 +1048,8 @@ export class StoreManager {
             }
           }
 
-          // Preserve cached local orders and non-empty local products when hydrating from public catalog document
-          const existingStore = this.getStoreById(storeIdToFetch) || this.getStoreBySlug(cleanQuery);
+          // Preserve cached local orders and non-empty local products strictly for the SAME storeId (never by slug)
+          const existingStore = this.getStoreById(storeIdToFetch);
           const cachedOrders: Order[] = existingStore?.orders || [];
 
           // CRITICAL SAFEGUARD: Never truncate or overwrite products with a smaller list if local store or IndexedDB has the full catalog
@@ -1282,10 +1354,21 @@ export class StoreManager {
   }
 
   /**
-   * Fetch all stores belonging to a merchant from Firestore in parallel
+   * Fetch all stores belonging to a merchant from Firestore in parallel.
+   * When an explicit storefront URL (`?store=<slug>`, `/s/<slug>`, or custom domain) is open
+   * or `preserveActiveStore` is passed, caches the merchant's stores without hijacking `ACTIVE_STORE_KEY`.
    */
-  static async fetchUserStoresFromFirestore(ownerId: string): Promise<StoreInstance[]> {
+  static async fetchUserStoresFromFirestore(
+    ownerId: string,
+    options?: { preserveActiveStore?: boolean; skipLargeSubcollectionHydration?: boolean }
+  ): Promise<StoreInstance[]> {
     if (!ownerId || !isFirebaseConfigured) return [];
+    const shouldPreserveActive = Boolean(options?.preserveActiveStore || hasExplicitStorefrontRoute());
+    const skipLargeSubcollection = Boolean(options?.skipLargeSubcollectionHydration || shouldPreserveActive);
+    let currentActiveIdAtStart: string | null = null;
+    try {
+      currentActiveIdAtStart = localStorage.getItem(ACTIVE_STORE_KEY);
+    } catch {}
     try {
       const storesCol = collection(db, 'stores');
       const q = query(storesCol, where('ownerId', '==', ownerId), limit(20));
@@ -1296,13 +1379,17 @@ export class StoreManager {
           const raw = d.data() as StoreInstance;
           const orders = await this.fetchStoreOrdersFromFirestore(raw.id);
 
-          // Fetch products: Load /products subcollection whenever main doc is empty OR flagged with overflow products
+          // Fetch products: Load /products subcollection whenever main doc is empty OR flagged with overflow products,
+          // unless we are passively hydrating in the background on an explicit storefront URL for a different store.
           let productsList: Product[] = Array.isArray(raw.products) ? raw.products : [];
           const hasOverflowProducts =
             (raw as any).hasSubcollectionProducts === true ||
             (typeof (raw as any).totalProductsCount === 'number' &&
               (raw as any).totalProductsCount > productsList.length);
-          if (productsList.length === 0 || hasOverflowProducts) {
+          const shouldHydrateSubcollection =
+            (productsList.length === 0 || hasOverflowProducts) &&
+            (!skipLargeSubcollection || raw.id === currentActiveIdAtStart);
+          if (shouldHydrateSubcollection) {
             try {
               const productsSubCol = collection(db, 'stores', raw.id, 'products');
               const productsSnap = await getDocs(productsSubCol);
@@ -1381,10 +1468,16 @@ export class StoreManager {
         userStores.forEach((cloudStore) => {
           const localStore = existing.find((e) => e.id === cloudStore.id);
           let resolvedProducts = cloudStore.products || [];
+          const cloudSkippedOverflow =
+            skipLargeSubcollection &&
+            cloudStore.id !== currentActiveIdAtStart &&
+            ((cloudStore as any).hasSubcollectionProducts === true ||
+              (typeof (cloudStore as any).totalProductsCount === 'number' &&
+                (cloudStore as any).totalProductsCount > resolvedProducts.length));
           if (localStore && (localStore.products || []).length > resolvedProducts.length) {
             resolvedProducts = localStore.products;
-            // Backfill repair to Firestore immediately if authenticated owner
-            if (auth.currentUser && cloudStore.ownerId === auth.currentUser.uid) {
+            // Only backfill repair to Firestore when we actually fetched the full cloud catalog
+            if (!cloudSkippedOverflow && auth.currentUser && cloudStore.ownerId === auth.currentUser.uid) {
               this.syncStoreToFirestore({ ...cloudStore, products: resolvedProducts }).catch(console.warn);
             }
           }
@@ -1403,11 +1496,14 @@ export class StoreManager {
         const mergedList = Array.from(mergedMap.values());
         this.saveAllStores(mergedList);
 
-        // If active store is demo or does not belong to this merchant, switch to user's first store
-        const activeId = localStorage.getItem(ACTIVE_STORE_KEY);
-        const currentActive = existing.find((s) => s.id === activeId);
-        if (!activeId || activeId === 'store_aurora_01' || (currentActive && currentActive.ownerId !== ownerId)) {
-          this.setActiveStoreId(userStores[0].id);
+        // Only auto-switch ACTIVE_STORE_KEY when NO explicit storefront URL is pinned
+        const preserveNow = Boolean(options?.preserveActiveStore || hasExplicitStorefrontRoute());
+        if (!preserveNow) {
+          const activeId = localStorage.getItem(ACTIVE_STORE_KEY);
+          const currentActive = existing.find((s) => s.id === activeId);
+          if (!activeId || activeId === 'store_aurora_01' || (currentActive && currentActive.ownerId !== ownerId)) {
+            this.setActiveStoreId(userStores[0].id);
+          }
         }
       }
       return userStores;
@@ -1592,9 +1688,9 @@ export class StoreManager {
 
       if (store.id === localStorage.getItem(ACTIVE_STORE_KEY)) {
         if (stockChanged) {
-          StoreStorage.saveProducts(store.products || []);
+          StoreStorage.saveProducts(store.products || [], store.id);
         }
-        StoreStorage.saveOrders(store.orders || []);
+        StoreStorage.saveOrders(store.orders || [], store.id);
       }
 
       if (stockChanged && auth.currentUser && store.ownerId === auth.currentUser.uid) {
@@ -1725,7 +1821,7 @@ export class StoreManager {
         this.saveAllStores(all);
       }
       if (store.id === localStorage.getItem(ACTIVE_STORE_KEY)) {
-        StoreStorage.saveOrders(store.orders);
+        StoreStorage.saveOrders(store.orders, store.id);
       }
     }
 
@@ -2074,10 +2170,12 @@ export class StoreManager {
         this.getStoreBySlug(params.storeId) ||
         this.getActiveStore();
 
+      const storageMatchesStore =
+        !StoreStorage.getActiveStoreId() || StoreStorage.getActiveStoreId() === store?.id;
       const storeProducts =
         Array.isArray(store?.products) && store.products.length > 0
           ? store.products
-          : StoreStorage.getProducts().length > 0
+          : storageMatchesStore && StoreStorage.getProducts().length > 0
           ? StoreStorage.getProducts()
           : INITIAL_AURORA_STORE.products;
 
@@ -2300,7 +2398,8 @@ export class StoreManager {
 
   private static cacheStoreLocally(store: StoreInstance): void {
     const all = this.getAllStores();
-    const idx = all.findIndex(s => s.id === store.id || s.slug === store.slug);
+    // Match strictly by store.id (never by slug) so distinct stores sharing a slug never overwrite each other
+    const idx = all.findIndex((s) => s.id === store.id);
     let updated: StoreInstance[];
     if (idx >= 0) {
       const existing = all[idx];

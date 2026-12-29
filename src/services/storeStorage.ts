@@ -375,6 +375,7 @@ const STORAGE_KEYS = {
   PRODUCTS: 'storelink_products',
   ORDERS: 'storelink_orders',
   POLICIES: 'storelink_policies',
+  STORE_OWNER: 'storelink_storage_store_id',
 };
 
 // In-memory runtime mirrors to ensure zero data loss even if browser localStorage quota is full
@@ -382,6 +383,7 @@ let memorySettingsMirror: StoreSettings | null = null;
 let memoryProductsMirror: Product[] | null = null;
 let memoryOrdersMirror: Order[] | null = null;
 let memoryPoliciesMirror: StorePolicy[] | null = null;
+let memoryStoreIdMirror: string | null = null;
 
 /**
  * Strips bulky Base64 image data strings (>8KB) before writing to browser localStorage
@@ -469,6 +471,23 @@ export class StoreStorage {
     memoryProductsMirror = null;
     memoryOrdersMirror = null;
     memoryPoliciesMirror = null;
+    memoryStoreIdMirror = null;
+  }
+
+  static getActiveStoreId(): string | null {
+    if (memoryStoreIdMirror) return memoryStoreIdMirror;
+    try {
+      const stored = localStorage.getItem(STORAGE_KEYS.STORE_OWNER);
+      return stored && stored.trim() ? stored.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private static setActiveStoreIdInternal(storeId?: string): void {
+    if (!storeId) return;
+    memoryStoreIdMirror = storeId;
+    safeSetLocalStorage(STORAGE_KEYS.STORE_OWNER, storeId);
   }
 
   static getSettings(): StoreSettings {
@@ -501,10 +520,11 @@ export class StoreStorage {
     return DEFAULT_SETTINGS;
   }
 
-  static saveSettings(settings: StoreSettings): void {
+  static saveSettings(settings: StoreSettings, storeId?: string): void {
+    this.setActiveStoreIdInternal(storeId);
     memorySettingsMirror = settings;
     safeSetLocalStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
-    this.dispatchUpdate();
+    this.dispatchUpdate(storeId);
   }
 
   static getProducts(): Product[] {
@@ -526,7 +546,8 @@ export class StoreStorage {
     return [];
   }
 
-  static saveProducts(products: Product[]): void {
+  static saveProducts(products: Product[], storeId?: string): void {
+    this.setActiveStoreIdInternal(storeId);
     const cleanList = Array.isArray(products) ? products.slice() : [];
     memoryProductsMirror = cleanList;
     // Skip attempting to serialize >120 items into 5MB localStorage (full catalog lives in memory + IndexedDB + server/cloud)
@@ -535,7 +556,7 @@ export class StoreStorage {
         ? cleanList.slice(0, 50).map(stripBulkyBase64FromProduct)
         : cleanList;
     safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(storageSlice));
-    this.dispatchUpdate();
+    this.dispatchUpdate(storeId);
   }
 
   static getOrders(): Order[] {
@@ -554,11 +575,12 @@ export class StoreStorage {
     return DEFAULT_ORDERS;
   }
 
-  static saveOrders(orders: Order[]): void {
+  static saveOrders(orders: Order[], storeId?: string): void {
+    this.setActiveStoreIdInternal(storeId);
     const deduped = deduplicateOrderList(orders || []).slice(0, 300);
     memoryOrdersMirror = deduped;
     safeSetLocalStorage(STORAGE_KEYS.ORDERS, JSON.stringify(deduped));
-    this.dispatchUpdate();
+    this.dispatchUpdate(storeId);
   }
 
   static addOrder(newOrder: Order): void {
@@ -603,21 +625,32 @@ export class StoreStorage {
     return DEFAULT_POLICIES;
   }
 
-  static savePolicies(policies: StorePolicy[]): void {
+  static savePolicies(policies: StorePolicy[], storeId?: string): void {
+    this.setActiveStoreIdInternal(storeId);
     memoryPoliciesMirror = policies;
     safeSetLocalStorage(STORAGE_KEYS.POLICIES, JSON.stringify(policies));
-    this.dispatchUpdate();
+    this.dispatchUpdate(storeId);
   }
 
   /**
-   * Batches hydrating all 4 active store slices in a single event dispatch
+   * Batches hydrating all 4 active store slices in a single event dispatch.
+   * When switching to a different `storeId` (or `replaceOrders: true`), replaces orders cleanly
+   * instead of merging the previous tenant's orders into the new store.
    */
   static hydrateStore(data: {
+    storeId?: string;
+    replaceOrders?: boolean;
     settings: StoreSettings;
     products: Product[];
     orders: Order[];
     policies: StorePolicy[];
   }): void {
+    const prevStoreId = this.getActiveStoreId();
+    const isSameStoreRehydration = Boolean(!data.storeId || (prevStoreId && prevStoreId === data.storeId));
+    if (data.storeId) {
+      this.setActiveStoreIdInternal(data.storeId);
+    }
+
     if (data.settings) {
       memorySettingsMirror = data.settings;
       safeSetLocalStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(data.settings));
@@ -632,16 +665,18 @@ export class StoreStorage {
       safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(storageSlice));
     }
 
-    // Merge existing and incoming orders to guarantee orders never disappear on reload
-    const currentOrders = this.getOrders();
     const incomingOrders = Array.isArray(data.orders) ? data.orders : [];
     const ordersMap = new Map<string, Order>();
     incomingOrders.forEach((o) => {
       if (o && o.id) ordersMap.set(o.id, o);
     });
-    currentOrders.forEach((o) => {
-      if (o && o.id && !ordersMap.has(o.id)) ordersMap.set(o.id, o);
-    });
+    // Only merge existing cached orders when re-hydrating the SAME store (never across tenants or fresh init)
+    if (isSameStoreRehydration && !data.replaceOrders) {
+      const currentOrders = this.getOrders();
+      currentOrders.forEach((o) => {
+        if (o && o.id && !ordersMap.has(o.id)) ordersMap.set(o.id, o);
+      });
+    }
     const mergedOrders = Array.from(ordersMap.values()).slice(0, 300);
     memoryOrdersMirror = mergedOrders;
     safeSetLocalStorage(STORAGE_KEYS.ORDERS, JSON.stringify(mergedOrders));
@@ -650,7 +685,7 @@ export class StoreStorage {
       memoryPoliciesMirror = data.policies;
       safeSetLocalStorage(STORAGE_KEYS.POLICIES, JSON.stringify(data.policies));
     }
-    this.dispatchUpdate();
+    this.dispatchUpdate(data.storeId);
   }
 
   static resetToDefault(): void {
@@ -658,16 +693,23 @@ export class StoreStorage {
     memoryProductsMirror = DEFAULT_PRODUCTS;
     memoryOrdersMirror = DEFAULT_ORDERS;
     memoryPoliciesMirror = DEFAULT_POLICIES;
+    memoryStoreIdMirror = 'store_aurora_01';
+    safeSetLocalStorage(STORAGE_KEYS.STORE_OWNER, 'store_aurora_01');
     safeSetLocalStorage(STORAGE_KEYS.SETTINGS, JSON.stringify(DEFAULT_SETTINGS));
     safeSetLocalStorage(STORAGE_KEYS.PRODUCTS, JSON.stringify(DEFAULT_PRODUCTS));
     safeSetLocalStorage(STORAGE_KEYS.ORDERS, JSON.stringify(DEFAULT_ORDERS));
     safeSetLocalStorage(STORAGE_KEYS.POLICIES, JSON.stringify(DEFAULT_POLICIES));
-    this.dispatchUpdate();
+    this.dispatchUpdate('store_aurora_01');
   }
 
-  private static dispatchUpdate(): void {
+  private static dispatchUpdate(storeId?: string): void {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new Event('storelink_db_updated'));
+      const effectiveStoreId = storeId || memoryStoreIdMirror || undefined;
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('storelink_db_updated', { detail: { storeId: effectiveStoreId } }));
+      } else {
+        window.dispatchEvent(new Event('storelink_db_updated'));
+      }
     }
   }
 }
