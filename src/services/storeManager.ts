@@ -468,7 +468,10 @@ export class StoreManager {
     return updated.filter((s) => s.ownerId === ownerId);
   }
 
-  static saveAllStores(stores: StoreInstance[], options?: { skipLocalServerSync?: boolean }): void {
+  static saveAllStores(
+    stores: StoreInstance[],
+    options?: { skipLocalServerSync?: boolean; allowIndexedDbShrinkForStoreId?: string }
+  ): void {
     memoryStoresCache = stores;
     const hasMassiveCatalog = Array.isArray(stores) && stores.some((s) => (s?.products?.length || 0) > 150);
 
@@ -531,7 +534,8 @@ export class StoreManager {
         ) {
           if (lastPersistedProductsRef.get(s.id) !== s.products) {
             lastPersistedProductsRef.set(s.id, s.products);
-            LargeCatalogStorage.saveStoreProducts(s.id, s.products).catch(() => {});
+            const allowShrink = options?.allowIndexedDbShrinkForStoreId === s.id;
+            LargeCatalogStorage.saveStoreProducts(s.id, s.products, { allowShrink }).catch(() => {});
           }
         }
       });
@@ -1083,11 +1087,14 @@ export class StoreManager {
    * - Enforces `limit(1)` to comply with Firestore security rules and high-concurrency scalability
    * - Deduplicates concurrent in-flight requests for the same slug/ID
    */
-  static async fetchStoreFromFirestore(idOrSlug: string): Promise<StoreInstance | null> {
+  static async fetchStoreFromFirestore(
+    idOrSlug: string,
+    options?: { onSubcollectionProducts?: (fullStore: StoreInstance) => void }
+  ): Promise<StoreInstance | null> {
     const cleanQuery = idOrSlug.trim();
     if (!cleanQuery || !isFirebaseConfigured) return null;
 
-    const cacheKey = cleanQuery.toLowerCase();
+    const cacheKey = `${cleanQuery.toLowerCase()}${options?.onSubcollectionProducts ? ':progressive' : ''}`;
     const existingPromise = inFlightStoreFetches.get(cacheKey);
     if (existingPromise) {
       return existingPromise;
@@ -1121,15 +1128,20 @@ export class StoreManager {
           if (resolvedFromSlugRegistry && raw.slug) {
             this.recordSlugMapping(String(raw.slug), storeIdToFetch);
           }
-          
-          // 4. Load products: Main document holds up to ~750KB directly for fast FCP.
-          // If the store overflowed into the /products subcollection (e.g. 5,000+ items) or main doc is empty,
-          // hydrate the complete catalog from /products so shoppers on new devices never see a truncated catalog.
+
+          // 4. Load products: Main document holds up to ~750KB (~2,500-3,000 items) directly for instant FCP.
+          // If the store overflowed into the /products subcollection (e.g. 4,486 items):
+          // - When progressive callback is supplied and main doc already has products, return main-doc products immediately
+          //   and hydrate the remaining subcollection docs in the background (zero 10s blocking spinner!).
+          // - Otherwise await the complete /products subcollection inline.
           let productsList: Product[] = Array.isArray(raw.products) ? raw.products : [];
           const hasOverflowProducts =
             raw.hasSubcollectionProducts === true ||
             (typeof raw.totalProductsCount === 'number' && raw.totalProductsCount > productsList.length);
-          if (productsList.length === 0 || hasOverflowProducts) {
+          const shouldDeferSubcollection = Boolean(
+            options?.onSubcollectionProducts && productsList.length > 0 && hasOverflowProducts
+          );
+          if ((productsList.length === 0 || hasOverflowProducts) && !shouldDeferSubcollection) {
             try {
               const productsSubCol = collection(db, 'stores', storeIdToFetch, 'products');
               const productsSnap = await getDocs(productsSubCol);
@@ -1246,6 +1258,36 @@ export class StoreManager {
             storeData._catalogTruncatedInLocalStorage = true;
           }
           this.cacheStoreLocally(storeData);
+
+          // Progressive Phase 2: Hydrate overflow /products subcollection in background without blocking initial render
+          if (shouldDeferSubcollection && storeIdToFetch) {
+            const targetId = storeIdToFetch;
+            const onFull = options?.onSubcollectionProducts;
+            const productsSubCol = collection(db, 'stores', targetId, 'products');
+            getDocs(productsSubCol)
+              .then((productsSnap) => {
+                if (productsSnap.empty) return;
+                const subColProducts: Product[] = [];
+                productsSnap.forEach((pDoc) => subColProducts.push(pDoc.data() as Product));
+                if (subColProducts.length > storeData.products.length) {
+                  const fullStore: StoreInstance & {
+                    _catalogTruncatedInLocalStorage?: boolean;
+                    totalProductsCount?: number;
+                  } = {
+                    ...storeData,
+                    products: subColProducts,
+                    totalProductsCount: subColProducts.length,
+                  };
+                  delete fullStore._catalogTruncatedInLocalStorage;
+                  this.cacheStoreLocally(fullStore);
+                  if (onFull) onFull(fullStore);
+                }
+              })
+              .catch((pErr) => {
+                console.warn('Background subcollection products fetch notice:', pErr);
+              });
+          }
+
           return storeData;
         }
       } catch (err) {
@@ -2690,13 +2732,14 @@ export class StoreManager {
       finalStore = { ...finalStore, ownerId: auth.currentUser.uid };
     }
 
+    const allowShrinkId = this.isStoreCatalogTruncated(finalStore) ? undefined : finalStore.id;
     const all = this.getAllStores();
     const index = all.findIndex((s) => s.id === finalStore.id);
     if (index >= 0) {
       all[index] = finalStore;
-      this.saveAllStores(all);
+      this.saveAllStores(all, { allowIndexedDbShrinkForStoreId: allowShrinkId });
     } else {
-      this.saveAllStores([finalStore, ...all]);
+      this.saveAllStores([finalStore, ...all], { allowIndexedDbShrinkForStoreId: allowShrinkId });
     }
 
     if (!options?.skipCloudSync && auth.currentUser && finalStore.ownerId === auth.currentUser.uid) {

@@ -887,7 +887,7 @@ export default function App() {
     let isDisposed = false;
 
     const resolveStoreFromUrl = async () => {
-      const requestSeq = ++storeSelectionSeqRef.current;
+      let requestSeq = storeSelectionSeqRef.current;
       const isStale = () => isDisposed || storeSelectionSeqRef.current !== requestSeq;
 
       try {
@@ -907,6 +907,10 @@ export default function App() {
           driverOrderId,
           customDomainHostname,
         } = route;
+
+        if (storeSlug || customDomainHostname) {
+          requestSeq = ++storeSelectionSeqRef.current;
+        }
 
         setActiveDriverOrderId(driverOrderId);
 
@@ -1056,6 +1060,24 @@ export default function App() {
 
         if (!targetSlugOrId) return;
 
+        // Helper to apply Phase-2 background subcollection catalog hydration (e.g. 2,870 -> 4,486 items)
+        const applyFullSubcollectionStore = (fullStore: StoreInstance) => {
+          if (isStale() || activeStoreIdRef.current !== fullStore.id) return;
+          const nextProds = fullStore.products || [];
+          if (nextProds.length === 0) return;
+          setActiveStore((prev) =>
+            prev.id === fullStore.id && nextProds.length >= (prev.products?.length || 0)
+              ? { ...fullStore, products: nextProds, orders: prev.orders?.length ? prev.orders : fullStore.orders || [] }
+              : prev
+          );
+          setProducts((prev) => (nextProds.length >= prev.length ? nextProds : prev));
+          StoreStorage.saveProducts(nextProds, fullStore.id);
+          if (productId) {
+            const freshP = nextProds.find((item) => item.id === productId);
+            if (freshP) setSelectedProduct(freshP);
+          }
+        };
+
         // 1. Check local cache for instant render
         const localMatch =
           StoreManager.getStoreBySlug(targetSlugOrId) || StoreManager.getStoreById(targetSlugOrId);
@@ -1072,7 +1094,9 @@ export default function App() {
           }
           // Refresh catalog from Cloud Firestore in background so returning shoppers get latest prices/products.
           // Strictly guarded by `isStale()` so slow responses from a previous tenant NEVER overwrite a newer store.
-          StoreManager.fetchStoreFromFirestore(targetSlugOrId)
+          StoreManager.fetchStoreFromFirestore(targetSlugOrId, {
+            onSubcollectionProducts: applyFullSubcollectionStore,
+          })
             .then((freshStore) => {
               if (isStale() || !freshStore) return;
               const switchedToAuthoritativeStore = freshStore.id !== localMatch.id;
@@ -1106,7 +1130,11 @@ export default function App() {
                 const freshProds = freshStore.products || [];
                 // CRITICAL SAFEGUARD: Do not replace a large local/disk catalog with a smaller slice for the SAME store
                 let resolvedProds = freshProds.length >= localProds.length && freshProds.length > 0 ? freshProds : localProds;
-                if (freshProds.length < localProds.length && localProds.length > 0) {
+                if (
+                  freshProds.length < localProds.length &&
+                  localProds.length > 0 &&
+                  !StoreManager.isStoreCatalogTruncated(freshStore)
+                ) {
                   resolvedProds = localProds;
                   if (auth.currentUser && (latestLocal.ownerId === auth.currentUser.uid || latestLocal.ownerId === 'guest')) {
                     StoreManager.syncStoreToFirestore({ ...latestLocal, products: localProds }).catch(console.warn);
@@ -1144,11 +1172,13 @@ export default function App() {
           return;
         }
 
-        // 2. First visit on this device -> Fetch from Cloud Firestore with skeleton loader
+        // 2. First visit on this device -> Fetch from Cloud Firestore with instant Phase-1 render + Phase-2 background overflow hydration
         isResolvingStoreRef.current = true;
         setIsResolvingStore(true);
         setStoreNotFound(false);
-        const cloudStore = await StoreManager.fetchStoreFromFirestore(targetSlugOrId);
+        const cloudStore = await StoreManager.fetchStoreFromFirestore(targetSlugOrId, {
+          onSubcollectionProducts: applyFullSubcollectionStore,
+        });
         if (isStale()) return;
         isResolvingStoreRef.current = false;
         setIsResolvingStore(false);

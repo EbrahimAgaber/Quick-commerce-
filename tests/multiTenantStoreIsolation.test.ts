@@ -393,4 +393,73 @@ describe('Multi-Tenant Store Isolation & Race-Condition Regression Suite', () =>
 
     idbSaveSpy.mockRestore();
   });
+
+  it('progressively returns main-doc products immediately and upgrades to full subcollection catalog in background', async () => {
+    const mainDocProds = Array.from({ length: 120 }, (_, i) =>
+      makeProduct(`main-${i + 1}`, `منتج رئيسي ${i + 1}`, 'أدوات')
+    );
+    const fullSubcolProds = Array.from({ length: 300 }, (_, i) =>
+      makeProduct(`full-${i + 1}`, `منتج كامل ${i + 1}`, 'أدوات')
+    );
+
+    let resolveSubcol!: (val: any) => void;
+    const subcolPromise = new Promise((resolve) => {
+      resolveSubcol = resolve;
+    });
+
+    getDocMock.mockImplementation(async (docRef: any) => {
+      if (docRef.path === 'slugs/est-jbal-alala') {
+        return {
+          exists: () => true,
+          data: () => ({ storeId: 'store_8be3bb39c00d4b09', ownerId: 'owner_jbal' }),
+        };
+      }
+      if (docRef.path === 'stores/store_8be3bb39c00d4b09') {
+        return {
+          exists: () => true,
+          data: () => ({
+            id: 'store_8be3bb39c00d4b09',
+            slug: 'est-jbal-alala',
+            ownerId: 'owner_jbal',
+            hasSubcollectionProducts: true,
+            totalProductsCount: 300,
+            settings: { ...DEFAULT_SETTINGS, storeName: 'مؤسسة جبال العلا' },
+            products: mainDocProds,
+          }),
+        };
+      }
+      return { exists: () => false, data: () => ({}) };
+    });
+
+    getDocsMock.mockImplementation((colRef: any) => {
+      const colPath = colRef?.colRef?.path || colRef?.path || '';
+      if (colPath === 'stores/store_8be3bb39c00d4b09/products') {
+        return subcolPromise;
+      }
+      return Promise.resolve({ empty: true, docs: [], forEach: () => {} });
+    });
+
+    const upgradedPromise = new Promise<StoreInstance>((resolve) => {
+      StoreManager.fetchStoreFromFirestore('est-jbal-alala', {
+        onSubcollectionProducts: resolve,
+      }).then((phase1Store) => {
+        // Phase 1 resolves immediately with the main doc's products BEFORE subcollection resolves
+        expect(phase1Store).not.toBeNull();
+        expect(phase1Store!.products).toHaveLength(120);
+
+        // Now complete Phase 2 subcollection download
+        resolveSubcol({
+          empty: false,
+          docs: fullSubcolProds.map((p) => ({ id: p.id, data: () => p })),
+          forEach: (cb: (d: any) => void) =>
+            fullSubcolProds.forEach((p) => cb({ id: p.id, data: () => p })),
+        });
+      });
+    });
+
+    const fullStore = await upgradedPromise;
+    expect(fullStore.products).toHaveLength(300);
+    expect(StoreManager.getStoreById('store_8be3bb39c00d4b09')?.products).toHaveLength(300);
+    expect(StoreManager.isStoreCatalogTruncated(StoreManager.getStoreById('store_8be3bb39c00d4b09'))).toBe(false);
+  });
 });

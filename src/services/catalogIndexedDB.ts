@@ -31,17 +31,42 @@ export class LargeCatalogStorage {
 
   /**
    * Save a large product list associated with a storeId to IndexedDB.
+   * By default, refuses to shrink an existing >50 item catalog down to a <=50 item preview slice
+   * (prevents background localStorage syncs from corrupting IndexedDB). Pass `{ allowShrink: true }`
+   * on explicit merchant edits (delete/clear/restore).
    */
-  static async saveStoreProducts(storeId: string, products: Product[]): Promise<boolean> {
+  static async saveStoreProducts(
+    storeId: string,
+    products: Product[],
+    options?: { allowShrink?: boolean }
+  ): Promise<boolean> {
     if (!this.isAvailable()) return false;
     try {
       const db = await openDatabase();
       return new Promise((resolve, reject) => {
         const tx = db.transaction([STORE_PRODUCTS], 'readwrite');
         const store = tx.objectStore(STORE_PRODUCTS);
-        const req = store.put({ storeId, products, updatedAt: new Date().toISOString() });
-        req.onsuccess = () => resolve(true);
-        req.onerror = () => reject(req.error);
+        const writeRecord = () => {
+          const req = store.put({ storeId, products, updatedAt: new Date().toISOString() });
+          req.onsuccess = () => resolve(true);
+          req.onerror = () => reject(req.error);
+        };
+
+        if (!options?.allowShrink && Array.isArray(products) && products.length <= 50) {
+          const getReq = store.get(storeId);
+          getReq.onsuccess = () => {
+            const existingLen = Array.isArray(getReq.result?.products) ? getReq.result.products.length : 0;
+            if (existingLen > 50 && existingLen > products.length) {
+              resolve(false);
+              return;
+            }
+            writeRecord();
+          };
+          getReq.onerror = () => writeRecord();
+          return;
+        }
+
+        writeRecord();
       });
     } catch {
       return false;
