@@ -252,23 +252,58 @@ export default function App() {
             return;
           }
           if (Array.isArray(idbProds) && idbProds.length > 0) {
-            let didUpgrade = false;
+            // CRITICAL: Promote full IndexedDB catalog into StoreManager's in-memory cache FIRST
+            // so StoreStorage.saveProducts -> handleDbSync / syncCachedOrders never snap back to a 50-item localStorage slice.
+            StoreManager.hydrateStoreProductsInMemory(bootStoreId, idbProds);
             setProducts((curr) => {
               if (activeStoreIdRef.current !== bootStoreId) return curr;
-              if (idbProds.length > curr.length) {
-                didUpgrade = true;
-                return idbProds;
-              }
-              return curr;
+              return idbProds.length > curr.length ? idbProds : curr;
             });
             setActiveStore((prev) =>
               prev.id === bootStoreId && idbProds.length > (prev.products?.length || 0)
                 ? { ...prev, products: idbProds }
                 : prev
             );
-            if (didUpgrade || idbProds.length > (activeStore.products?.length || 0)) {
+            if (idbProds.length > (activeStore.products?.length || 0)) {
               StoreStorage.saveProducts(idbProds, bootStoreId);
             }
+          }
+
+          // Self-heal: if this real store is STILL truncated (e.g. localStorage & IndexedDB only hold 50 items)
+          // and no explicit URL route already kicked off fetchStoreFromFirestore, fetch the full catalog from Firestore.
+          const latestBound = StoreManager.getStoreById(bootStoreId);
+          const stillTruncated =
+            StoreManager.isStoreCatalogTruncated(latestBound || activeStore) ||
+            ((latestBound?.products?.length || 0) === 50 && !hasInitialExplicitStoreRoute);
+          if (stillTruncated && !hasInitialExplicitStoreRoute && bootStoreId !== 'store_aurora_01') {
+            StoreManager.fetchStoreFromFirestore(bootStoreId)
+              .then((freshStore) => {
+                if (
+                  !freshStore ||
+                  isResolvingStoreRef.current ||
+                  storeSelectionSeqRef.current !== bootSeq ||
+                  activeStoreIdRef.current !== bootStoreId
+                ) {
+                  return;
+                }
+                if (freshStore.products && freshStore.products.length > 0) {
+                  setActiveStore((prev) => (prev.id === bootStoreId ? freshStore : prev));
+                  setSettings(freshStore.settings);
+                  setProducts(freshStore.products);
+                  setPolicies(freshStore.policies || []);
+                  if (freshStore.orders && freshStore.orders.length > 0) {
+                    setOrders(freshStore.orders);
+                  }
+                  StoreStorage.hydrateStore({
+                    storeId: freshStore.id,
+                    settings: freshStore.settings,
+                    products: freshStore.products,
+                    orders: freshStore.orders || [],
+                    policies: freshStore.policies || [],
+                  });
+                }
+              })
+              .catch(() => {});
           }
         })
         .catch(() => {});
@@ -287,8 +322,13 @@ export default function App() {
       const bound = StoreManager.getStoreById(activeStoreIdRef.current);
       if (bound && StoreManager.getActiveStore().id !== bound.id) return;
       if (bound) {
+        const boundIsTruncated = StoreManager.isStoreCatalogTruncated(bound);
         setSettings(bound.settings || StoreStorage.getSettings());
-        setProducts(bound.products || []);
+        setProducts((prev) =>
+          boundIsTruncated && prev.length > (bound.products?.length || 0)
+            ? prev
+            : bound.products || []
+        );
         setOrders(bound.orders || []);
         setPolicies(bound.policies || []);
       } else if (StoreStorage.getActiveStoreId() === activeStoreIdRef.current) {
@@ -317,9 +357,20 @@ export default function App() {
       // Stay strictly on the store the UI is bound to (never fall back to StoreManager.getActiveStore())
       const curr = StoreManager.getStoreById(activeStoreIdRef.current);
       if (curr) {
-        setActiveStore(curr);
+        const currIsTruncated = StoreManager.isStoreCatalogTruncated(curr);
+        setActiveStore((prev) =>
+          prev.id === curr.id &&
+          currIsTruncated &&
+          (prev.products?.length || 0) > (curr.products?.length || 0)
+            ? { ...curr, products: prev.products }
+            : curr
+        );
         setSettings(curr.settings || StoreStorage.getSettings());
-        setProducts(curr.products || []);
+        setProducts((prev) =>
+          currIsTruncated && prev.length > (curr.products?.length || 0)
+            ? prev
+            : curr.products || []
+        );
         setOrders(curr.orders || []);
         setPolicies(curr.policies || []);
       }
@@ -761,8 +812,8 @@ export default function App() {
       }
 
       // If this store's catalog was truncated in localStorage (e.g. >150 items stored as 50-item slice),
-      // hydrate the full store-scoped catalog from IndexedDB immediately with strict sequence & storeId guards.
-      if (initialProducts.length <= 50) {
+      // hydrate the full store-scoped catalog from IndexedDB (and Firestore if still truncated) with strict sequence guards.
+      if (initialProducts.length <= 50 || StoreManager.isStoreCatalogTruncated(store)) {
         const targetStoreId = store.id;
         LargeCatalogStorage.getStoreProducts(targetStoreId)
           .then((idbProds) => {
@@ -773,6 +824,8 @@ export default function App() {
               return;
             }
             if (Array.isArray(idbProds) && idbProds.length > initialProducts.length) {
+              // Promote into StoreManager memory cache FIRST so StoreStorage.saveProducts -> handleDbSync sees the full list
+              StoreManager.hydrateStoreProductsInMemory(targetStoreId, idbProds);
               setProducts((curr) =>
                 activeStoreIdRef.current === targetStoreId && idbProds.length > curr.length
                   ? idbProds
@@ -784,6 +837,44 @@ export default function App() {
                   : prev
               );
               StoreStorage.saveProducts(idbProds, targetStoreId);
+            }
+
+            // If still truncated after IndexedDB check and caller isn't already running resolveStoreFromUrl's cloud fetch,
+            // self-heal the full catalog from Firestore.
+            const latestTarget = StoreManager.getStoreById(targetStoreId);
+            if (
+              !options?.requestSeq &&
+              targetStoreId !== 'store_aurora_01' &&
+              (StoreManager.isStoreCatalogTruncated(latestTarget || store) ||
+                (latestTarget?.products?.length || 0) === 50)
+            ) {
+              StoreManager.fetchStoreFromFirestore(targetStoreId)
+                .then((freshStore) => {
+                  if (
+                    !freshStore ||
+                    storeSelectionSeqRef.current !== selectionSeq ||
+                    activeStoreIdRef.current !== targetStoreId
+                  ) {
+                    return;
+                  }
+                  if (freshStore.products && freshStore.products.length > 0) {
+                    setActiveStore((prev) => (prev.id === targetStoreId ? freshStore : prev));
+                    setSettings(freshStore.settings);
+                    setProducts(freshStore.products);
+                    setPolicies(freshStore.policies || []);
+                    if (freshStore.orders && freshStore.orders.length > 0) {
+                      setOrders(freshStore.orders);
+                    }
+                    StoreStorage.hydrateStore({
+                      storeId: freshStore.id,
+                      settings: freshStore.settings,
+                      products: freshStore.products,
+                      orders: freshStore.orders || [],
+                      policies: freshStore.policies || [],
+                    });
+                  }
+                })
+                .catch(() => {});
             }
           })
           .catch(() => {});

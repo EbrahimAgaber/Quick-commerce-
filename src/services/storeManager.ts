@@ -278,6 +278,64 @@ export function sanitizeStoreInstance(raw: any): StoreInstance | null {
 }
 
 export class StoreManager {
+  /**
+   * Returns true when a StoreInstance currently holds only a lightweight localStorage preview slice
+   * (e.g. 50 items out of a 4,486-item catalog) rather than the store's full product catalog.
+   */
+  static isStoreCatalogTruncated(store: StoreInstance | null | undefined): boolean {
+    if (!store) return false;
+    const meta = store as StoreInstance & {
+      _catalogTruncatedInLocalStorage?: boolean;
+      totalProductsCount?: number;
+      hasSubcollectionProducts?: boolean;
+    };
+    const len = Array.isArray(store.products) ? store.products.length : 0;
+    if (meta._catalogTruncatedInLocalStorage === true) {
+      return typeof meta.totalProductsCount === 'number' ? len < meta.totalProductsCount : len <= 50;
+    }
+    if (typeof meta.totalProductsCount === 'number' && meta.totalProductsCount > len) {
+      return true;
+    }
+    if (meta.hasSubcollectionProducts === true && len <= 50) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Promotes a full product catalog (e.g. loaded from IndexedDB) into the in-memory stores cache
+   * without overwriting IndexedDB or allowing subsequent sync events to snap the UI back to a 50-item slice.
+   */
+  static hydrateStoreProductsInMemory(storeId: string, products: Product[]): StoreInstance | null {
+    if (!storeId || !Array.isArray(products) || products.length === 0) return null;
+    const all = this.getAllStores();
+    const idx = all.findIndex((s) => s.id === storeId);
+    if (idx < 0) return null;
+    const existing = all[idx];
+    if ((existing.products?.length || 0) >= products.length && !this.isStoreCatalogTruncated(existing)) {
+      return existing;
+    }
+    const nextStore: StoreInstance & {
+      _catalogTruncatedInLocalStorage?: boolean;
+      totalProductsCount?: number;
+    } = {
+      ...existing,
+      products: products.slice(),
+    };
+    delete nextStore._catalogTruncatedInLocalStorage;
+    if (
+      typeof nextStore.totalProductsCount !== 'number' ||
+      products.length >= nextStore.totalProductsCount
+    ) {
+      nextStore.totalProductsCount = products.length;
+    }
+    const updated = [...all];
+    updated[idx] = nextStore;
+    memoryStoresCache = updated;
+    lastPersistedProductsRef.set(storeId, nextStore.products);
+    return nextStore;
+  }
+
   static getAllStores(): StoreInstance[] {
     try {
       const currentRaw = localStorage.getItem(STORES_STORAGE_KEY);
@@ -294,9 +352,35 @@ export class StoreManager {
       if (currentRaw) {
         const parsed = JSON.parse(currentRaw);
         if (Array.isArray(parsed) && parsed.length > 0) {
+          const prevMemoryById = new Map<string, StoreInstance>();
+          if (Array.isArray(memoryStoresCache)) {
+            for (const ms of memoryStoresCache) {
+              if (ms?.id) prevMemoryById.set(ms.id, ms);
+            }
+          }
+
           const sanitized = parsed
             .map(sanitizeStoreInstance)
-            .filter((s): s is StoreInstance => s !== null);
+            .filter((s): s is StoreInstance => s !== null)
+            .map((s) => {
+              // If localStorage holds a 50-item truncated slice while memory already holds the full catalog, preserve it.
+              const prevMem = prevMemoryById.get(s.id);
+              if (
+                prevMem &&
+                Array.isArray(prevMem.products) &&
+                prevMem.products.length > (s.products?.length || 0) &&
+                (this.isStoreCatalogTruncated(s) ||
+                  ((s.products?.length || 0) <= 50 && prevMem.products.length > 50))
+              ) {
+                const preserved: StoreInstance & { _catalogTruncatedInLocalStorage?: boolean } = {
+                  ...s,
+                  products: prevMem.products,
+                };
+                delete preserved._catalogTruncatedInLocalStorage;
+                return preserved;
+              }
+              return s;
+            });
 
           if (sanitized.length > 0) {
             // Ensure demo store is always present in list
@@ -327,6 +411,7 @@ export class StoreManager {
     lastRawStoresStorageSnapshot = null;
     memorySlugIndex = null;
     lastRawSlugIndexSnapshot = null;
+    lastPersistedProductsRef.clear();
     try {
       localStorage.removeItem(STORES_STORAGE_KEY);
       localStorage.removeItem(ACTIVE_STORE_KEY);
@@ -395,9 +480,15 @@ export class StoreManager {
         .map((s) => {
           const stripped = stripBulkyBase64FromStoreForQuota(s);
           if (Array.isArray(stripped.products) && stripped.products.length > 50) {
+            const existingTotal =
+              typeof (stripped as any).totalProductsCount === 'number'
+                ? (stripped as any).totalProductsCount
+                : 0;
             return {
               ...stripped,
               products: stripped.products.slice(0, 50),
+              totalProductsCount: Math.max(stripped.products.length, existingTotal),
+              _catalogTruncatedInLocalStorage: true,
             };
           }
           return stripped;
@@ -428,10 +519,16 @@ export class StoreManager {
       }
     }
 
-    // Asynchronously back up full product catalogs to IndexedDB only when the products array reference changed
+    // Asynchronously back up FULL product catalogs to IndexedDB — NEVER overwrite IndexedDB with a truncated 50-item slice
     if (typeof window !== 'undefined' && Array.isArray(stores)) {
       stores.forEach((s) => {
-        if (s && s.id && Array.isArray(s.products) && s.products.length > 0) {
+        if (
+          s &&
+          s.id &&
+          Array.isArray(s.products) &&
+          s.products.length > 0 &&
+          !this.isStoreCatalogTruncated(s)
+        ) {
           if (lastPersistedProductsRef.get(s.id) !== s.products) {
             lastPersistedProductsRef.set(s.id, s.products);
             LargeCatalogStorage.saveStoreProducts(s.id, s.products).catch(() => {});
@@ -1129,12 +1226,25 @@ export class StoreManager {
             }
           }
 
-          const storeData: StoreInstance = {
+          const storeData: StoreInstance & {
+            _catalogTruncatedInLocalStorage?: boolean;
+            totalProductsCount?: number;
+          } = {
             ...(raw as StoreInstance),
             settings: hydratedSettings,
             products: productsList,
             orders: liveOrders,
           };
+          const expectedTotal =
+            typeof (raw as any).totalProductsCount === 'number'
+              ? (raw as any).totalProductsCount
+              : productsList.length;
+          if (productsList.length >= expectedTotal) {
+            delete storeData._catalogTruncatedInLocalStorage;
+            storeData.totalProductsCount = productsList.length;
+          } else {
+            storeData._catalogTruncatedInLocalStorage = true;
+          }
           this.cacheStoreLocally(storeData);
           return storeData;
         }
@@ -1198,7 +1308,13 @@ export class StoreManager {
         ...publicSettings
       } = store.settings;
       const bankDetails = store.settings.bankDetails ?? null;
-      const { orders: _orders, products = [], ...publicStoreData } = store;
+      const isTruncatedLocalSlice = this.isStoreCatalogTruncated(store);
+      const {
+        orders: _orders,
+        products = [],
+        _catalogTruncatedInLocalStorage: _ignoredTruncFlag,
+        ...publicStoreData
+      } = store as StoreInstance & { _catalogTruncatedInLocalStorage?: boolean };
 
       // Clean products in a single JSON pass (avoids 5,000 individual JSON.parse/stringify calls)
       const cleanJson = JSON.stringify(products || []);
@@ -1208,7 +1324,7 @@ export class StoreManager {
       // Use proportional O(N) byte-budget sizing when catalog exceeds 750KB instead of repeated full-array JSON.stringify loops.
       let mainDocProducts: Product[] = cleanProducts;
       let hasSubcollectionProducts = false;
-      if (cleanJson.length > 750000 && cleanProducts.length > 0) {
+      if (!isTruncatedLocalSlice && cleanJson.length > 750000 && cleanProducts.length > 0) {
         hasSubcollectionProducts = true;
         const avgBytesPerItem = Math.max(120, Math.ceil(cleanJson.length / cleanProducts.length));
         let fitLimit = Math.max(100, Math.min(cleanProducts.length, Math.floor(700000 / avgBytesPerItem)));
@@ -1218,12 +1334,18 @@ export class StoreManager {
         mainDocProducts = cleanProducts.slice(0, fitLimit);
       }
 
+      // CRITICAL DATA-SAFETY GUARD: If this store object is a truncated 50-item localStorage preview slice,
+      // sync ONLY settings/metadata and NEVER overwrite or delete the full product catalog in Firestore.
       const publicPayload = JSON.parse(
         JSON.stringify({
           ...publicStoreData,
-          products: mainDocProducts,
-          totalProductsCount: cleanProducts.length,
-          hasSubcollectionProducts,
+          ...(isTruncatedLocalSlice
+            ? {}
+            : {
+                products: mainDocProducts,
+                totalProductsCount: cleanProducts.length,
+                hasSubcollectionProducts,
+              }),
           settings: publicSettings,
           storeName: store.settings.storeName || 'متجر إلكتروني',
           updatedAt: new Date().toISOString(),
@@ -1278,7 +1400,8 @@ export class StoreManager {
 
       // 3. Sync products to subcollection /stores/{id}/products/{productId} (S10)
       // Skip rewriting 5,000+ product documents if the products array reference has not changed since the last cloud sync
-      if (lastSyncedFirestoreProductsRef.get(store.id) !== products) {
+      // or if we only hold a truncated localStorage slice.
+      if (!isTruncatedLocalSlice && lastSyncedFirestoreProductsRef.get(store.id) !== products) {
         try {
           const productsSubCol = collection(db, 'stores', store.id, 'products');
           const existingProductsSnap = await getDocs(productsSubCol);
@@ -1468,24 +1591,44 @@ export class StoreManager {
         userStores.forEach((cloudStore) => {
           const localStore = existing.find((e) => e.id === cloudStore.id);
           let resolvedProducts = cloudStore.products || [];
+          const cloudExpectedTotal =
+            typeof (cloudStore as any).totalProductsCount === 'number'
+              ? (cloudStore as any).totalProductsCount
+              : resolvedProducts.length;
           const cloudSkippedOverflow =
             skipLargeSubcollection &&
             cloudStore.id !== currentActiveIdAtStart &&
             ((cloudStore as any).hasSubcollectionProducts === true ||
-              (typeof (cloudStore as any).totalProductsCount === 'number' &&
-                (cloudStore as any).totalProductsCount > resolvedProducts.length));
+              cloudExpectedTotal > resolvedProducts.length);
           if (localStore && (localStore.products || []).length > resolvedProducts.length) {
             resolvedProducts = localStore.products;
             // Only backfill repair to Firestore when we actually fetched the full cloud catalog
-            if (!cloudSkippedOverflow && auth.currentUser && cloudStore.ownerId === auth.currentUser.uid) {
+            if (
+              !cloudSkippedOverflow &&
+              !this.isStoreCatalogTruncated(localStore) &&
+              auth.currentUser &&
+              cloudStore.ownerId === auth.currentUser.uid
+            ) {
               this.syncStoreToFirestore({ ...cloudStore, products: resolvedProducts }).catch(console.warn);
             }
           }
 
-          mergedMap.set(cloudStore.id, {
+          const mergedStore: StoreInstance & {
+            _catalogTruncatedInLocalStorage?: boolean;
+            totalProductsCount?: number;
+          } = {
             ...cloudStore,
             products: resolvedProducts,
-          });
+          };
+          if (resolvedProducts.length >= cloudExpectedTotal && !cloudSkippedOverflow) {
+            delete mergedStore._catalogTruncatedInLocalStorage;
+            mergedStore.totalProductsCount = resolvedProducts.length;
+          } else if (cloudExpectedTotal > resolvedProducts.length) {
+            mergedStore._catalogTruncatedInLocalStorage = true;
+            mergedStore.totalProductsCount = cloudExpectedTotal;
+          }
+
+          mergedMap.set(cloudStore.id, mergedStore);
         });
 
         existing.forEach((s) => {
@@ -2403,17 +2546,32 @@ export class StoreManager {
     let updated: StoreInstance[];
     if (idx >= 0) {
       const existing = all[idx];
-      // Preserve local products if incoming store has empty products array
+      const incomingProds = Array.isArray(store.products) ? store.products : [];
+      const existingProds = Array.isArray(existing.products) ? existing.products : [];
+      // Preserve existing full catalog if incoming store is empty or a truncated slice
       const resolvedProducts =
-        Array.isArray(store.products) && store.products.length > 0
-          ? store.products
-          : existing.products || [];
-      updated = [...all];
-      updated[idx] = {
+        incomingProds.length > 0 &&
+        !(this.isStoreCatalogTruncated(store) && existingProds.length > incomingProds.length)
+          ? incomingProds
+          : existingProds;
+      const merged: StoreInstance & {
+        _catalogTruncatedInLocalStorage?: boolean;
+        totalProductsCount?: number;
+      } = {
         ...store,
         products: resolvedProducts,
         orders: deduplicateOrders([...(store.orders || []), ...(existing.orders || [])]),
       };
+      const expectedTotal =
+        typeof (store as any).totalProductsCount === 'number'
+          ? (store as any).totalProductsCount
+          : resolvedProducts.length;
+      if (resolvedProducts.length >= expectedTotal) {
+        delete merged._catalogTruncatedInLocalStorage;
+        merged.totalProductsCount = resolvedProducts.length;
+      }
+      updated = [...all];
+      updated[idx] = merged;
     } else {
       updated = [store, ...all];
     }

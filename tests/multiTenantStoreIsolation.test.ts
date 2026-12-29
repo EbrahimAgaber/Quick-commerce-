@@ -323,12 +323,74 @@ describe('Multi-Tenant Store Isolation & Race-Condition Regression Suite', () =>
     expect(StoreStorage.getOrders().map((o) => o.id)).toEqual(['ORD-STORE-B1']);
   });
 
-  it('App.tsx enforces monotonic cancellation guards and never hijacks URL-pinned storefronts', () => {
+  it('App.tsx enforces monotonic cancellation guards, in-memory IndexedDB promotion, and never hijacks URL-pinned storefronts', () => {
     const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
     expect(appSource).toContain('storeSelectionSeqRef');
     expect(appSource).toContain('preserveActiveStore: hasPinnedStorefrontAtAuth');
     expect(appSource).toContain('skipLargeSubcollectionHydration: hasPinnedStorefrontAtAuth');
     expect(appSource).toContain('const isStale = () => isDisposed || storeSelectionSeqRef.current !== requestSeq;');
+    expect(appSource).toContain('StoreManager.hydrateStoreProductsInMemory(');
+    expect(appSource).toContain('StoreManager.isStoreCatalogTruncated(');
     expect(appSource).not.toContain('StoreManager.getStoreById(activeStoreIdRef.current) || StoreManager.getActiveStore();\n      if (curr)');
+  });
+
+  it('never snaps a 400+ item catalog back to 50 items or overwrites IndexedDB/Firestore from a truncated localStorage slice', async () => {
+    const { LargeCatalogStorage } = await import('../src/services/catalogIndexedDB');
+    const idbSaveSpy = vi.spyOn(LargeCatalogStorage, 'saveStoreProducts').mockResolvedValue(true);
+
+    const fullProducts = Array.from({ length: 420 }, (_, i) =>
+      makeProduct(`jbal-${i + 1}`, `منتج ${i + 1}`, `قسم ${i % 10}`)
+    );
+    const bigStore = makeStore({
+      id: 'store_big_420',
+      slug: 'est-jbal-alala',
+      ownerId: 'owner_jbal',
+      products: fullProducts,
+    });
+
+    // 1. Save full catalog -> localStorage stores 50-item preview marked truncated; memory keeps all 420
+    StoreManager.saveAllStores([bigStore], { skipLocalServerSync: true });
+    const rawSaved = JSON.parse(mockLocalStorage.getItem('storelink_all_stores') || '[]');
+    const storedSlice = rawSaved.find((s: any) => s.id === 'store_big_420');
+    expect(storedSlice.products).toHaveLength(50);
+    expect(storedSlice._catalogTruncatedInLocalStorage).toBe(true);
+    expect(storedSlice.totalProductsCount).toBe(420);
+    expect(StoreManager.getStoreById('store_big_420')?.products).toHaveLength(420);
+
+    // 2. Simulate page reload where memory is cold and only the 50-item localStorage slice is present
+    const snapshotRaw = mockLocalStorage.getItem('storelink_all_stores')!;
+    StoreManager.resetCorruptedStorage();
+    mockLocalStorage.setItem('storelink_all_stores', snapshotRaw);
+    mockLocalStorage.setItem('storelink_active_store_id', 'store_big_420');
+    idbSaveSpy.mockClear();
+
+    const reloaded = StoreManager.getStoreById('store_big_420');
+    expect(reloaded?.products).toHaveLength(50);
+    expect(StoreManager.isStoreCatalogTruncated(reloaded)).toBe(true);
+
+    // 3. Background syncCachedOrders while truncated MUST NOT overwrite IndexedDB with 50 items
+    StoreManager.syncCachedOrders('store_big_420', [makeOrder('ORD-LIVE-1', 'store_big_420')]);
+    expect(idbSaveSpy).not.toHaveBeenCalledWith('store_big_420', expect.any(Array));
+
+    // 4. syncStoreToFirestore while truncated MUST NOT overwrite products or delete subcollection docs
+    setDocMock.mockClear();
+    getDocsMock.mockClear();
+    await StoreManager.syncStoreToFirestore(StoreManager.getStoreById('store_big_420')!);
+    const mainStoreWrite = setDocMock.mock.calls.find((c: any[]) => c[0]?.path === 'stores/store_big_420');
+    expect(mainStoreWrite).toBeDefined();
+    expect(mainStoreWrite![1]).not.toHaveProperty('products');
+    expect(mainStoreWrite![1]).not.toHaveProperty('_catalogTruncatedInLocalStorage');
+    expect(getDocsMock).not.toHaveBeenCalled();
+
+    // 5. Promoting IndexedDB full catalog into memory updates StoreManager so subsequent syncs stay at 420 (never 50)
+    StoreManager.hydrateStoreProductsInMemory('store_big_420', fullProducts);
+    expect(StoreManager.getStoreById('store_big_420')?.products).toHaveLength(420);
+    expect(StoreManager.isStoreCatalogTruncated(StoreManager.getStoreById('store_big_420'))).toBe(false);
+
+    // Even if localStorage is externally touched with a 50-item slice, getAllStores() keeps all 420 in memory
+    StoreManager.syncCachedOrders('store_big_420', [makeOrder('ORD-LIVE-2', 'store_big_420')]);
+    expect(StoreManager.getStoreById('store_big_420')?.products).toHaveLength(420);
+
+    idbSaveSpy.mockRestore();
   });
 });
