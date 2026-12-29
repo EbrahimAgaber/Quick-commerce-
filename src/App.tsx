@@ -1527,16 +1527,78 @@ export default function App() {
     setIsCartToastOpen(true);
   };
 
+  const syncBrowserUrlSlug = (nextSlug: string) => {
+    if (typeof window === 'undefined' || !nextSlug) return;
+    try {
+      const url = new URL(window.location.href);
+      let changed = false;
+      if (url.searchParams.has('store')) {
+        if (url.searchParams.get('store') !== nextSlug) {
+          url.searchParams.set('store', nextSlug);
+          changed = true;
+        }
+      } else if (/^\/s\/[^/]+/i.test(url.pathname)) {
+        const nextPath = url.pathname.replace(/^\/s\/[^/]+/i, `/s/${encodeURIComponent(nextSlug)}`);
+        if (nextPath !== url.pathname) {
+          url.pathname = nextPath;
+          changed = true;
+        }
+      }
+      if (changed) {
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {}
+  };
+
   // Admin DB Updaters
   const handleUpdateSettings = (newSettings: StoreSettings) => {
-    StoreStorage.saveSettings(newSettings, activeStore.id);
+    const targetStoreId = activeStore.id;
+    const prevStoreName = (activeStore.settings?.storeName || '').trim();
+    const nextStoreName = (newSettings.storeName || '').trim();
+    const shouldSyncSlug =
+      targetStoreId !== 'store_aurora_01' &&
+      Boolean(nextStoreName) &&
+      nextStoreName !== prevStoreName;
+
+    StoreStorage.saveSettings(newSettings, targetStoreId);
     setSettings(newSettings);
-    setActiveStore((prev) => {
-      const updatedStore: StoreInstance = { ...prev, settings: newSettings };
-      StoreManager.updateStore(updatedStore, { immediateSync: true });
-      return updatedStore;
+    const updatedStore: StoreInstance = { ...activeStore, settings: newSettings };
+    StoreManager.updateStore(updatedStore, {
+      immediateSync: !shouldSyncSlug,
+      skipCloudSync: shouldSyncSlug,
     });
+    setActiveStore((prev) => (prev.id === targetStoreId ? { ...prev, settings: newSettings } : prev));
     setAllStores(StoreManager.getAllStores());
+
+    if (shouldSyncSlug) {
+      StoreManager.syncSlugWithStoreName(targetStoreId, nextStoreName)
+        .then((res) => {
+          if (res.success && res.updatedStore) {
+            if (res.unchanged) {
+              StoreManager.updateStore(res.updatedStore, { immediateSync: true });
+            } else {
+              if (activeStoreIdRef.current === targetStoreId) {
+                setActiveStore((prev) =>
+                  prev.id === targetStoreId ? { ...prev, slug: res.updatedStore!.slug } : prev
+                );
+                syncBrowserUrlSlug(res.updatedStore.slug);
+              }
+              setAllStores(StoreManager.getAllStores());
+            }
+          } else {
+            const latest = StoreManager.getStoreById(targetStoreId);
+            if (latest) {
+              StoreManager.updateStore(latest, { immediateSync: true });
+            }
+          }
+        })
+        .catch(() => {
+          const latest = StoreManager.getStoreById(targetStoreId);
+          if (latest) {
+            StoreManager.updateStore(latest, { immediateSync: true });
+          }
+        });
+    }
   };
 
   const handleUpdateProducts = (newProducts: Product[]) => {
@@ -1580,17 +1642,16 @@ export default function App() {
   };
 
   const handleUpdateStoreSlug = async (newSlug: string) => {
-    const res = await StoreManager.updateStoreSlug(activeStore.id, newSlug);
+    const targetStoreId = activeStore.id;
+    const res = await StoreManager.updateStoreSlug(targetStoreId, newSlug);
     if (res.success && res.updatedStore) {
-      setActiveStore(res.updatedStore);
-      setAllStores(StoreManager.getAllStores());
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        if (url.searchParams.has('store')) {
-          url.searchParams.set('store', res.updatedStore.slug);
-          window.history.replaceState({}, '', url.toString());
-        }
+      if (activeStoreIdRef.current === targetStoreId) {
+        setActiveStore((prev) =>
+          prev.id === targetStoreId ? { ...prev, slug: res.updatedStore!.slug } : prev
+        );
+        syncBrowserUrlSlug(res.updatedStore.slug);
       }
+      setAllStores(StoreManager.getAllStores());
     }
     return res;
   };

@@ -938,6 +938,22 @@ export class StoreManager {
     } catch {}
   }
 
+  static removeSlugMapping(slug: string, expectedStoreId?: string): void {
+    const cleanSlug = (slug || '').toLowerCase().trim();
+    if (!cleanSlug) return;
+    const current = this.getSlugIndex();
+    if (!(cleanSlug in current)) return;
+    if (expectedStoreId && current[cleanSlug] !== expectedStoreId) return;
+    const next = { ...current };
+    delete next[cleanSlug];
+    memorySlugIndex = next;
+    try {
+      const serialized = JSON.stringify(next);
+      localStorage.setItem(SLUG_INDEX_STORAGE_KEY, serialized);
+      lastRawSlugIndexSnapshot = serialized;
+    } catch {}
+  }
+
   static resolveMappedStoreIdBySlug(slug: string): string | null {
     const cleanSlug = (slug || '').toLowerCase().trim();
     if (!cleanSlug) return null;
@@ -1033,6 +1049,101 @@ export class StoreManager {
     return { valid: true, normalizedSlug: normalized };
   }
 
+  static async resolveUniqueSlugForStoreName(
+    storeId: string,
+    storeName: string
+  ): Promise<string | null> {
+    const trimmedName = (storeName || '').trim();
+    if (!trimmedName) return null;
+
+    let baseSlug = generateCleanStoreSlug(trimmedName, 'shop')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    if (!baseSlug || baseSlug.length < 3) {
+      baseSlug = `shop-${baseSlug || Math.floor(100 + Math.random() * 900)}`;
+    }
+    if (RESERVED_SLUGS.has(baseSlug)) {
+      baseSlug = `${baseSlug}-store`;
+    }
+    if (baseSlug.length > 40) {
+      baseSlug = baseSlug.slice(0, 40).replace(/-+$/g, '');
+      if (baseSlug.length < 3) {
+        baseSlug = `shop-${Math.floor(100 + Math.random() * 900)}`;
+      }
+    }
+
+    const isCandidateAvailable = async (candidate: string): Promise<boolean> => {
+      const localCheck = this.validateSlugAvailability(candidate, storeId);
+      if (!localCheck.valid) return false;
+      if (isFirebaseConfigured) {
+        try {
+          const snap = await getDoc(doc(db, 'slugs', localCheck.normalizedSlug));
+          if (snap.exists() && snap.data()?.storeId !== storeId) {
+            return false;
+          }
+        } catch (checkErr) {
+          console.warn('Slug availability check notice:', checkErr);
+        }
+      }
+      return true;
+    };
+
+    if (await isCandidateAvailable(baseSlug)) {
+      return baseSlug;
+    }
+
+    for (let suffix = 2; suffix <= 9; suffix++) {
+      const suffixText = `-${suffix}`;
+      const trimmedBase = baseSlug.slice(0, Math.max(3, 40 - suffixText.length)).replace(/-+$/g, '');
+      const candidate = `${trimmedBase}${suffixText}`;
+      if (await isCandidateAvailable(candidate)) {
+        return candidate;
+      }
+    }
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const suffixText = `-${Math.floor(100 + Math.random() * 900)}`;
+      const trimmedBase = baseSlug.slice(0, Math.max(3, 40 - suffixText.length)).replace(/-+$/g, '');
+      const candidate = `${trimmedBase}${suffixText}`;
+      if (await isCandidateAvailable(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  static async syncSlugWithStoreName(
+    storeId: string,
+    storeName: string
+  ): Promise<{ success: boolean; unchanged?: boolean; error?: string; updatedStore?: StoreInstance }> {
+    if (!storeId || storeId === 'store_aurora_01') {
+      const store = storeId ? this.getStoreById(storeId) || undefined : undefined;
+      return { success: true, unchanged: true, updatedStore: store };
+    }
+
+    const store = this.getStoreById(storeId);
+    if (!store) {
+      return { success: false, error: 'المتجر غير موجود.' };
+    }
+
+    const nextSlug = await this.resolveUniqueSlugForStoreName(storeId, storeName);
+    if (!nextSlug) {
+      return { success: true, unchanged: true, updatedStore: store };
+    }
+
+    const currentSlug = (store.slug || '').toLowerCase().trim();
+    if (nextSlug === currentSlug) {
+      return { success: true, unchanged: true, updatedStore: store };
+    }
+
+    return await this.updateStoreSlug(storeId, nextSlug);
+  }
+
   static async updateStoreSlug(
     storeId: string,
     newSlug: string
@@ -1046,8 +1157,12 @@ export class StoreManager {
       return { success: false, error: validation.error };
     }
 
-    const oldSlug = store.slug;
+    const oldSlug = (store.slug || '').toLowerCase().trim();
     const cleanNewSlug = validation.normalizedSlug;
+    if (oldSlug === cleanNewSlug) {
+      this.recordSlugMapping(cleanNewSlug, storeId);
+      return { success: true, updatedStore: store };
+    }
 
     // Check remote slug registry if Firebase configured
     if (isFirebaseConfigured) {
@@ -1062,22 +1177,46 @@ export class StoreManager {
       }
     }
 
-    // Update store slug
+    // Update store slug locally and keep local slug index aligned
     const updatedStore: StoreInstance = {
       ...store,
       slug: cleanNewSlug,
     };
-    this.updateStore(updatedStore, { immediateSync: true });
+    if (oldSlug && oldSlug !== cleanNewSlug) {
+      this.removeSlugMapping(oldSlug, storeId);
+    }
+    this.recordSlugMapping(cleanNewSlug, storeId);
 
-    // Clean up old slug from registry if applicable
-    if (isFirebaseConfigured && oldSlug && oldSlug !== 'aurora' && oldSlug !== cleanNewSlug) {
-      try {
-        await deleteDoc(doc(db, 'slugs', oldSlug.toLowerCase()));
-      } catch (delErr) {
-        console.warn('Old slug cleanup notice:', delErr);
+    const canSyncToCloud = Boolean(
+      isFirebaseConfigured &&
+        auth.currentUser &&
+        (updatedStore.ownerId === auth.currentUser.uid ||
+          updatedStore.ownerId === 'guest' ||
+          updatedStore.ownerId === 'merchant_user')
+    );
+
+    if (canSyncToCloud) {
+      // Persist locally first, then await Firestore store + new /slugs/{cleanNewSlug} write
+      // BEFORE deleting /slugs/{oldSlug} so the store is never temporarily unreachable.
+      this.updateStore(updatedStore, { skipCloudSync: true });
+      const persistedStore = this.getStoreById(storeId) || updatedStore;
+      await this.syncStoreToFirestore(persistedStore);
+
+      if (oldSlug && oldSlug !== 'aurora' && oldSlug !== cleanNewSlug) {
+        try {
+          const oldSlugRef = doc(db, 'slugs', oldSlug);
+          const oldSnap = await getDoc(oldSlugRef);
+          if (oldSnap.exists() && oldSnap.data()?.storeId === storeId) {
+            await deleteDoc(oldSlugRef);
+          }
+        } catch (delErr) {
+          console.warn('Old slug cleanup notice:', delErr);
+        }
       }
+      return { success: true, updatedStore: persistedStore };
     }
 
+    this.updateStore(updatedStore, { immediateSync: true });
     return { success: true, updatedStore };
   }
 
@@ -1475,17 +1614,24 @@ export class StoreManager {
         }
       }
 
-      // 4. Register slug in /slugs/{slug} (S6)
+      // 4. Register slug in /slugs/{slug} (S6) — create only when missing since firestore.rules disallows update
       if (store.slug && store.slug !== 'aurora') {
-        const slugRef = doc(db, 'slugs', store.slug.toLowerCase().trim());
-        const cleanSlugPayload = JSON.parse(
-          JSON.stringify({
-            storeId: store.id,
-            ownerId: store.ownerId,
-            createdAt: store.createdAt || new Date().toISOString(),
-          })
-        );
-        await setDoc(slugRef, cleanSlugPayload, { merge: true });
+        try {
+          const slugRef = doc(db, 'slugs', store.slug.toLowerCase().trim());
+          const existingSlugSnap = await getDoc(slugRef);
+          if (!existingSlugSnap.exists()) {
+            const cleanSlugPayload = JSON.parse(
+              JSON.stringify({
+                storeId: store.id,
+                ownerId: store.ownerId,
+                createdAt: store.createdAt || new Date().toISOString(),
+              })
+            );
+            await setDoc(slugRef, cleanSlugPayload);
+          }
+        } catch (slugRegErr) {
+          console.warn('Slug registry sync notice:', slugRegErr);
+        }
       }
 
       this.dispatchSyncStatus('synced');

@@ -94,7 +94,7 @@ import {
   MoreHorizontal,
   UserPlus,
 } from 'lucide-react';
-import { buildShareableStoreUrl } from '../../utils/urlRouter';
+import { buildShareableStoreUrl, generateCleanStoreSlug } from '../../utils/urlRouter';
 import { generateAIOptimizedSEO, SAUDI_CITIES_GEO } from '../../utils/seoManager';
 import { buildMerchantCustomerUpdateMessage } from '../../utils/whatsappInvoice';
 import { isPlatformSuperOwner } from '../../utils/security';
@@ -543,6 +543,46 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         const res = await onUpdateSlug(clean);
         if (res.success) {
           setSlugFeedback({ status: 'valid', message: '🎉 تم تحديث رابط المتجر بنجاح!' });
+          setSyncMessage('🎉 تم تحديث وتفعيل رابط متجرك الجديد!');
+          setTimeout(() => setSyncMessage(null), 3000);
+        } else {
+          setSlugFeedback({ status: 'error', message: res.error || 'تعذر تحديث الرابط.' });
+        }
+      }
+    } catch (e: any) {
+      setSlugFeedback({ status: 'error', message: e?.message || 'تعذر تحديث الرابط.' });
+    } finally {
+      setIsSavingSlug(false);
+    }
+  };
+
+  const handleSyncSlugFromName = async () => {
+    const targetName = (editableSettings.storeName || settings.storeName || '').trim();
+    if (!targetName) return;
+
+    setIsSavingSlug(true);
+    setSlugFeedback({ status: 'idle' });
+    try {
+      const candidate = storeId
+        ? await StoreManager.resolveUniqueSlugForStoreName(storeId, targetName)
+        : generateCleanStoreSlug(targetName, 'shop');
+      const clean = (candidate || generateCleanStoreSlug(targetName, 'shop')).trim();
+      if (!clean || clean.length < 3) {
+        setSlugFeedback({
+          status: 'error',
+          message: 'تعذر توليد رابط صالح من اسم المتجر الحالي.',
+        });
+        return;
+      }
+      setCustomSlugInput(clean);
+      if (clean === storeSlug) {
+        setSlugFeedback({ status: 'valid', message: 'رابط المتجر متطابق بالفعل مع الاسم الحالي.' });
+        return;
+      }
+      if (onUpdateSlug) {
+        const res = await onUpdateSlug(clean);
+        if (res.success) {
+          setSlugFeedback({ status: 'valid', message: '🎉 تم تحديث رابط المتجر تلقائياً ليطابق الاسم!' });
           setSyncMessage('🎉 تم تحديث وتفعيل رابط متجرك الجديد!');
           setTimeout(() => setSyncMessage(null), 3000);
         } else {
@@ -1700,6 +1740,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
         <SettingsTab
           editableSettings={editableSettings}
           setEditableSettings={setEditableSettings}
+          savedStoreName={settings.storeName}
           brand={brand}
           storeId={storeId}
           storeSlug={storeSlug}
@@ -1709,6 +1750,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           setSlugFeedback={setSlugFeedback}
           isSavingSlug={isSavingSlug}
           onSaveCustomSlug={handleSaveCustomSlug}
+          onSyncSlugFromName={handleSyncSlugFromName}
           isAiOptimizingSeo={isAiOptimizingSeo}
           onAiOptimizeSeo={handleAiOptimizeSeo}
           uploadingStoreLogo={uploadingStoreLogo}
